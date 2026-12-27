@@ -40,7 +40,7 @@ const open = async (view, viewport, deviceScaleFactor) => {
   return page;
 };
 
-for (const view of ['overview', 'case', 'signals', 'recommendations', 'setup', 'dql', 'technical']) {
+for (const view of ['overview', 'case', 'unidentified', 'signals', 'recommendations', 'setup', 'dql', 'technical']) {
   const page = await open(view, { width: 1440, height: view === 'dql' ? 800 : 900 }, 2);
   await page.screenshot({ path: join(out, `${view}.png`) });
   await page.close();

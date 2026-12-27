@@ -24,13 +24,26 @@ const raw = [
   ['s.roy', 'Mobile Banking', 'Toronto', 'gps', 'Mumbai', 'gps', 410, ['unfamiliarClient', 'newCountry'], 'same', '06:05'],
   ['l.lim', 'Mobile Banking', 'Kuala Lumpur', 'gps', 'Jakarta', 'city', 35, ['unfamiliarClient'], 'same', '05:37'],
   ['c.diaz', 'Merchant Console', 'Paris', 'city', 'Madrid', 'city', 40, ['sharedEgress'], 'same', '04:58'],
-  ['k.weber', 'Staff Workspace', 'Munich', 'city', 'Dublin', 'city', 12, ['sameDevice', 'knownEgress'], 'same', '04:11'],
-  ['t.hall', 'Staff Workspace', 'Chicago', 'city', 'Amsterdam', 'city', 55, ['sameDevice'], 'same', '03:26'],
+  ['k.weber', 'Staff Workspace', 'Munich', 'city', 'Dublin', 'city', 12, ['sameDevice', 'knownEgress'], 'same', '04:11', 'session'],
+  ['n.ong', 'Wealth Portal', 'Bangkok', 'city', 'Warsaw', 'city', 9, ['clientChanged', 'newCountry'], 'same', '08:33', 'session'],
+  ['t.hall', 'Staff Workspace', 'Chicago', 'city', 'Amsterdam', 'city', 55, ['sameDevice'], 'same', '03:26', 'device'],
 ];
-export const CASES = raw.map(([user, app, from, sa, to, sb, gapMinutes, flags, identity, time]) => ({
-  user: `${user}@example.com`, app, from, to, sa, sb, gapMinutes, flags, identity, time,
+const toCase = ([user, app, from, sa, to, sb, gapMinutes, flags, identity, time, rule = 'account']) => ({
+  user: user && `${user}@example.com`, rule, app, from, to, sa, sb, gapMinutes, flags, identity, time,
   ...scorePair({ a: { coords: CITY[from], source: sa }, b: { coords: CITY[to], source: sb }, gapMinutes, flags, identity }),
-})).sort((x, y) => y.risk - x.risk);
+});
+export const CASES = raw.map(toCase).sort((x, y) => y.risk - x.risk);
+
+// Sessions without a user ID: only the session and device rules can apply.
+export const UNIDENTIFIED = [
+  [null, 'Public Website', 'Seoul', 'city', 'Lima', 'city', 18, ['clientChanged', 'newCountry', 'newIsp'], 'device', '09:02', 'session'],
+  [null, 'Merchant Console', 'Dubai', 'city', 'Istanbul', 'city', 25, ['sameDevice', 'newCountry', 'newIsp'], 'device', '07:48', 'device'],
+  [null, 'Public Website', 'Boston', 'city', 'Dallas', 'city', 3, ['sameDevice', 'sharedEgress'], 'device', '06:30', 'session'],
+].map(toCase).sort((x, y) => y.risk - x.risk);
+export const SESSIONS = [
+  ['Public Website', 22000, 21340], ['Merchant Console', 3300, 1290], ['Wealth Portal', 1900, 400],
+  ['Retail Banking Web', 5900, 350], ['Mobile Banking', 14200, 280], ['Staff Workspace', 4100, 20],
+].map(([name, total, noId]) => ({ name, total, noId }));
 
 export const APPS = [
   ['Retail Banking Web', 1480, 91], ['Mobile Banking', 3920, 97], ['Wealth Portal', 640, 74],
@@ -42,6 +55,6 @@ export const APPS = [
 }).sort((x, y) => (y.risk ?? -1) - (x.risk ?? -1));
 
 if (globalThis.process?.argv?.[1]?.endsWith('demo-data.mjs')) {
-  console.table(CASES.map((c) => ({ user: c.user, route: `${c.from}>${c.to}`, km: Math.round(c.distance), min: Math.round(c.minDistance), kmh: Math.round(c.minSpeed), base: c.parts?.[0][1], risk: c.risk, conf: c.confidence, band: c.band })));
+  console.table([...CASES, ...UNIDENTIFIED].map((c) => ({ user: c.user, rule: c.rule, route: `${c.from}>${c.to}`, km: Math.round(c.distance), min: Math.round(c.minDistance), kmh: Math.round(c.minSpeed), base: c.parts?.[0][1], risk: c.risk, conf: c.confidence, band: c.band })));
   console.table(APPS);
 }

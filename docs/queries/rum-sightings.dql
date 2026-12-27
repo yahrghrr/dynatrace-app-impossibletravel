@@ -1,4 +1,4 @@
-// One row per session and place, with the user and coordinates
+// One row per session, client and place. Rows without a user ID go to the Unidentified section
 fetch user.events
 | filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
 | summarize {
@@ -7,13 +7,14 @@ fetch user.events
     gps_latitude = takeAny(geo.location.latitude),
     gps_longitude = takeAny(geo.location.longitude)
   },
-  by: { dt.rum.session.id, dt.rum.instance.id, frontend.name, client.isp,
+  by: { dt.rum.session.id, dt.rum.instance.id, frontend.name,
+        browser.name, os.name, client.isp,
         geo.city.name, geo.region.name, geo.country.iso_code }
 | join [
     fetch user.sessions
     | filter isNotNull(user.identifier)
     | fields dt.rum.session.id, user.identifier
-  ], on: { dt.rum.session.id }, fields: { user.identifier }
+  ], kind: leftOuter, on: { dt.rum.session.id }, fields: { user.identifier }
 | fieldsAdd
     region_key = lower(concat(geo.country.iso_code, "|", coalesce(geo.region.name, ""), "|", coalesce(geo.city.name, ""))),
     city_key = lower(concat(geo.country.iso_code, "||", coalesce(geo.city.name, "")))

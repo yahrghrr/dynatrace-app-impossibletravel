@@ -4,12 +4,13 @@ export const CONFIG = { maxSpeedKmh: 900, minDistanceKm: 300, overlapMinutes: 5,
 
 export const EVIDENCE = {
   unfamiliarClient: [10, 'Unfamiliar client'],
-  newCountry: [10, 'Country new for this user'],
-  newIsp: [5, 'Network provider new for this user'],
+  newCountry: [10, 'Country new for this user or device'],
+  newIsp: [5, 'Network provider new to them'],
   failedLogins: [5, 'Failed logins just before'],
   sensitiveAction: [5, 'Sensitive action afterwards'],
   tamperedClient: [5, 'Rooted device or automated browser'],
-  sameDevice: [-30, 'Same device on both sides'],
+  clientChanged: [20, 'Browser or system changed on one device'],
+  sameDevice: [-30, 'Same device, nothing changed'],
   knownEgress: [-30, 'Known VPN or proxy exit'],
   sharedEgress: [-15, 'Exit shared by many users'],
   habitualPair: [-15, 'User often alternates between these places'],
@@ -22,6 +23,18 @@ export const PRECISION = {
   city: { radius: 50, quality: 0.8, label: 'City lookup (RUM or logs)' },
 };
 export const IDENTITY = { same: 1.0, mapped: 0.9, device: 0.6 };
+
+// Checked in this order, so one pair of sightings opens at most one case.
+export const RULES = { session: 'Session jump', device: 'Device jump', account: 'Account travel' };
+
+/** a, b: { sessionId, instanceId, userKey, browser, os }. Returns the rule and the client evidence, or null. */
+export function matchRule(a, b) {
+  const same = (k) => a[k] != null && a[k] === b[k];
+  const rule = same('sessionId') ? 'session' : same('instanceId') ? 'device' : same('userKey') ? 'account' : null;
+  if (!rule || rule === 'account') return rule && { rule, flags: [] };
+  const changed = ['browser', 'os'].some((k) => a[k] != null && b[k] != null && a[k] !== b[k]);
+  return { rule, flags: [changed ? 'clientChanged' : 'sameDevice'] };
+}
 
 const rad = (d) => (d * Math.PI) / 180;
 export function haversineKm([lon1, lat1], [lon2, lat2]) {

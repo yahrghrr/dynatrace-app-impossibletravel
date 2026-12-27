@@ -6,7 +6,18 @@ A planned Dynatrace app that finds accounts used from two places too far apart f
 
 ![A rotating globe with user locations and suspicious trips drawn as arcs](docs/images/globe.gif)
 
-**Contents:** [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [DQL tabs](#dql-tabs) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Future releases](#future-releases) · [Open questions](#open-questions)
+**Contents:** [Requirements](#requirements) · [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [DQL tabs](#dql-tabs) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Future releases](#future-releases) · [Open questions](#open-questions)
+
+## Requirements
+
+**RUM must know who the user is.** RUM does not collect login IDs by itself, so each application has to send one. Without it, the app cannot tell that two sessions belong to one account.
+
+| Requirement | How | Without it |
+|---|---|---|
+| **User ID in RUM (required)** | After login, call `identifyUser` on web or its mobile equivalent, or fill `user.identifier` with an [OpenPipeline rule](https://docs.dynatrace.com/docs/observe/digital-experience/rum/concepts/data-model) | Sessions go to a separate [Unidentified](#sessions-without-a-user-id) section and are left out of application risk |
+| Persistent RUM cookies on web (recommended) | Turn on [cookies for user tracking](https://docs.dynatrace.com/docs/observe/digital-experience/new-rum-experience/web-frontends/additional-configuration/data-privacy-web), if your privacy rules allow it. It is off by default | A browser gets a new device ID when it restarts, so the device rule finds much less |
+| City lookup (required for web) | An admin uploads it once | Web sessions have no point on the globe |
+| Log sources (optional) | Two queries per source | No failed logins, and activity outside your frontends is missed |
 
 ## Use cases
 
@@ -40,6 +51,12 @@ The globe turns slowly and shows where users are. Arcs are open cases, coloured 
 The two points, labelled A and B, with the inputs and every part of the score.
 
 ![One case from Singapore to São Paulo with its score breakdown and evidence](docs/images/case.png)
+
+### Unidentified
+
+Sessions without a user ID, kept apart from the main results, with any device or session jumps found among them.
+
+![Sessions without a user ID per application, and three jumps with no known user](docs/images/unidentified.png)
 
 ### Signals
 
@@ -145,7 +162,7 @@ Every source becomes a **sighting**: one user, in one place, for one stretch of 
 type LocationSource = 'gps' | 'log-coordinates' | 'city-lookup' | 'country';
 
 interface Sighting {
-  userKey: string;                 // normalised identifier, used in memory only
+  userKey: string | null;          // normalised identifier, used in memory only; null means unidentified
   identityMatch: 'same' | 'mapped' | 'device';
   source: 'rum-web' | 'rum-mobile' | 'log-login' | 'log-transaction';
   application: string;
@@ -155,11 +172,13 @@ interface Sighting {
   coordinates?: { lat: number; lon: number; radiusKm: number; from: LocationSource };
   client: { instanceId?: string; os?: string; browser?: string; rooted?: boolean; automated?: boolean };
   network: { isp?: string; knownExit?: boolean };
-  sessionId?: string;
+  sessionId?: string;              // dt.rum.session.id
 }
 
 interface TravelCase {
   id: string;
+  rule: 'session' | 'device' | 'account';
+  identified: boolean;             // false puts the case in the Unidentified section
   from: Sighting;
   to: Sighting;
   distanceKm: number;
@@ -186,7 +205,8 @@ The queries are kept as files, and the mockups display the same files:
 
 | Query | Returns |
 |---|---|
-| [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session and place, with the user and coordinates |
+| [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session, client and place, with the user and coordinates |
+| [`unidentified-sessions.dql`](docs/queries/unidentified-sessions.dql) | Sessions without a user ID, per application |
 | [`people-by-place.dql`](docs/queries/people-by-place.dql) | Sessions per city, for the dots on the globe |
 | [`coverage.dql`](docs/queries/coverage.dql) | Identified users and usable sessions per application |
 | [`example-log-records.dql`](docs/queries/example-log-records.dql) | Example for the first log field |
@@ -201,20 +221,49 @@ flowchart LR
   C[Login and transaction logs] --> S
   P[City lookup] --> D
   S --> D[Give each a point and an error radius]
-  D --> E[Order by user and time]
+  D --> E[Pair by session, device or user]
   E --> F{Possible within<br/>airliner speed?}
   F -- yes --> G[No case]
   F -- no --> H[Add evidence for and against]
   H --> I[Risk and confidence]
+  I --> J{User ID known?}
+  J -- yes --> K[Main results]
+  J -- no --> L[Unidentified section]
 ```
 
 1. **Collect** RUM and log records for the time window. Leave out synthetic tests and robots.
-2. **Identify.** Match RUM and log users on the same identifier, or on a mapping you supply. Records without a user are counted in coverage and are not scored.
+2. **Identify.** Match RUM and log users on the same identifier, or on a mapping you supply. RUM sessions without a user are kept, but only the session and device rules can use them.
 3. **Locate** each sighting with GPS, then log coordinates, then the city lookup.
 4. **Merge** nearby records from the same session and place into one sighting.
-5. **Compare** each sighting with the next one for that user, and with any it overlaps.
+5. **Compare** each sighting with the next one that shares its session, device or user ID, and with any it overlaps. See [Rules](#rules).
 6. **Test the trip.** Subtract both error radii from the great-circle distance, then divide by the time between leaving A and appearing at B. The result is the slowest speed that could explain both sightings.
 7. **Open a case** if the shortest distance is at least 300 km and that speed is at least 900 km/h, roughly the cruising speed of an airliner. Sightings that overlap, or are within 5 minutes, count as simultaneous. This also absorbs small clock differences between RUM and logs.
+
+### Rules
+
+Three rules look for one thing in two places. They are checked in this order, and a pair of sightings opens at most one case.
+
+| Rule | What must match | What it can mean | Needs a user ID |
+|---|---|---|:-:|
+| **Session jump** | `dt.rum.session.id` | A stolen session, or a VPN switched on partway through | No |
+| **Device jump** | `dt.rum.instance.id` | A copied browser profile, or a VPN | No |
+| **Account travel** | `user.identifier`, or `user` from the logs | A stolen password, or a shared account | Yes |
+
+A device or session that appears to jump is often one person switching on a VPN. The test that separates the two is whether **the browser or operating system changed as well**:
+
+- **Changed:** +20 points. One RUM session or device ID should not appear in a different browser or system, so its cookies may have been copied.
+- **Unchanged:** −30 points. The case stays visible, usually as low or medium. A known VPN exit lowers it further.
+
+A new browser version does not count as a change, because browsers update themselves.
+
+### Sessions without a user ID
+
+These sessions go into their own **Unidentified** section:
+
+- Account travel cannot be checked, but session and device jumps can.
+- Their cases say "no known user" and never count towards application risk.
+- The section shows how many sessions lack an ID in each application, so the gap is visible and can be closed.
+- Sending an ID later affects new sessions only.
 
 ### Location sources
 
@@ -231,18 +280,20 @@ The radii without a source and the quality values are starting assumptions to tu
 
 | Cause | How the app handles it |
 |---|---|
-| VPN, proxy or cloud desktop | A list of known exits, a check for exits shared by many users, and points off when the device is the same |
+| VPN, proxy or cloud desktop | A list of known exits, a check for exits shared by many users, and points off when the same device shows no other change |
 | Mobile networks that route through another city | The error radius and the 300 km minimum |
 | Load balancer address in the logs | The test step in Data setup shows sample rows, so a single repeated place stands out |
 | Shared or service accounts | An exclusion list, and a recommendation to stop sharing |
 | Masked IP addresses | Dynatrace runs its RUM lookup on the masked address. The effect on accuracy has to be measured in the pilot |
-| Deleted or missing persistent cookie | The device counts as unknown, which is weaker than "different" |
+| Deleted or missing persistent cookie | The device looks new, so the device rule cannot apply. Account travel still works |
 
 ## Scoring
 
 All weights are starting assumptions. The app will show them, let an admin change them, and record which version produced a score.
 
 ### Case risk, 0 to 100
+
+All three rules use the same score.
 
 **Travel speed gives 40 to 60 points.** Here `ratio` is the slowest possible speed divided by 900 km/h. Simultaneous sightings get 60.
 
@@ -254,14 +305,15 @@ Evidence then adds or removes points, and the total is kept between 0 and 100:
 
 | Evidence for | Points | Evidence against | Points |
 |---|--:|---|--:|
-| Unfamiliar client: a new device, or log activity with no RUM session | +10 | Same device on both sides | −30 |
-| Country new for this user | +10 | Known VPN or proxy exit | −30 |
-| Network provider new for this user | +5 | Exit shared by many users | −15 |
-| Failed logins just before | +5 | User often alternates between these places | −15 |
+| Browser or system changed within one session or device | +20 | Same session or device, nothing changed | −30 |
+| Unfamiliar client: a new device, or log activity with no RUM session. Account travel only | +10 | Known VPN or proxy exit | −30 |
+| Country new for this user or device | +10 | Exit shared by many users | −15 |
+| Network provider new for this user or device | +5 | User often alternates between these places | −15 |
+| Failed logins just before | +5 | | |
 | Sensitive action afterwards | +5 | | |
 | Rooted device or automated browser | +5 | | |
 
-"New" means not seen in that user's earlier history. RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
+"New" means not seen in the earlier history of that user, or of that device if there is no user. RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
 
 | Band | Critical | High | Medium | Low |
 |---|:-:|:-:|:-:|:-:|
@@ -302,6 +354,7 @@ score    = 100 × (1 − e^(−rate))
 ```
 
 - The score uses the same bands as cases, and higher is worse.
+- Cases from the Unidentified section are left out.
 - An application with fewer than 100 identified users is "not scored".
 - Coverage always appears next to the score. A low score with low coverage does not mean that an application is safe.
 
@@ -309,7 +362,7 @@ The rules are in [`scoring.mjs`](docs/mockups/src/scoring.mjs), which also produ
 
 ### How we will check accuracy
 
-- **Unit tests** for distance, date line, overlap, missing data and every weight.
+- **Unit tests** for each rule, distance, date line, overlap, missing data and every weight.
 - **Planted cases:** test accounts used through exits in known places, with a known answer.
 - **Review:** analysts mark cases as confirmed or expected, and the app reports the share confirmed in each band.
 - **Tuning on past data** before any alert is switched on.
@@ -332,6 +385,8 @@ Every widget that shows data has two tabs: **View**, and **DQL** with the query 
 | Globe: arcs, case list, case details, case counts | `rum-sightings` and each log source |
 | Application risk | `rum-sightings`, each log source, and `coverage` |
 | Identified users, trust in the scores | `coverage` |
+| Unidentified: session counts | `unidentified-sessions` |
+| Unidentified: jumps | `rum-sightings` |
 | Signals | One query per signal, written when that signal is built |
 | Recommendations | The query behind the finding that triggered it |
 
@@ -395,8 +450,8 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 
 ### Setup checklist for live mode
 
-1. Send a user identifier with [RUM sessions](https://docs.dynatrace.com/docs/observe/digital-experience/rum/concepts/data-model), using the RUM API or an OpenPipeline rule. Use a stable internal ID instead of an email address if you can.
-2. Turn on persistent cookies for user tracking if your privacy rules allow it. They are off by default, and without them the app cannot recognise a returning browser.
+1. Meet the [requirements](#requirements). For the user ID, use a stable internal ID instead of an email address if you can.
+2. Check the Unidentified section to confirm that IDs arrive.
 3. Ingest login logs with the original client IP address, the user, the result and a timestamp.
 4. Upload the city lookup from Data setup.
 5. Enter and test the two queries for each log source.
@@ -410,17 +465,17 @@ Demo mode lets someone explore the whole app without RUM, logs or special permis
 - A switch in the header turns it on, and a visible label stays on every screen.
 - It runs no queries. A fixed seed creates the same users, trips and signals each time.
 - Its sightings go through the real detection module, so demo scores follow the same rules.
-- It covers clear cases, false alarms, a low-coverage application and one that cannot be scored.
+- It covers all three rules, false alarms, a low-coverage application and one whose sessions have no user ID.
 - All names are invented and use `example.com`.
 
 ## Build plan
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 0. Prove the risky parts | A bare app with a globe, plus the draft queries and city lookup run on a real environment | The globe runs inside Dynatrace, the required fields hold data, and the city match rate is known |
-| 1. Demo app | All six screens and the DQL tabs on demo data | Selecting any case turns the globe to its two points |
-| 2. Detection | Scoring module, city lookup, unit tests | The worked example and edge cases pass |
-| 3. Live RUM | RUM adapter, coverage, application scores | Planted RUM cases are found |
+| 0. Prove the risky parts | A bare app with a globe, plus the draft queries and city lookup run on a real environment | The globe runs inside Dynatrace, the required fields hold data, a session that changes place shows both places, and the city match rate is known |
+| 1. Demo app | All seven screens and the DQL tabs on demo data | Selecting any case turns the globe to its two points |
+| 2. Detection | Three rules, scoring module, city lookup, unit tests | The worked example and edge cases pass |
+| 3. Live RUM | RUM adapter, Unidentified section, coverage, application scores | Planted RUM cases are found |
 | 4. Live logs | Data setup screen, log adapter, failed logins | A case can join a RUM session and a login log |
 | 5. Operations | Schedule, case review, settings, alerts | Analysts can work through a day of cases |
 | 6. More signals | The release 2 and 3 use cases | Each has its own limits and tests |
