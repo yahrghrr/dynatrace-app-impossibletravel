@@ -1,0 +1,25 @@
+// Failed logins: the login page opened with an error in its address, or came back after itself
+fetch user.events
+| filter dt.rum.user_type == "real_user" and characteristics.classifier == "navigation"
+| filter contains(page.url.path, "login", caseSensitive: false) or contains(page.url.path, "logon", caseSensitive: false) or contains(page.url.path, "/log-in", caseSensitive: false) or contains(page.url.path, "/signin", caseSensitive: false) or contains(page.url.path, "/sign-in", caseSensitive: false) or contains(page.url.path, "/sign_in", caseSensitive: false)
+| filter contains(page.url.query, "fail", caseSensitive: false) or contains(page.url.query, "error", caseSensitive: false) or contains(page.url.query, "invalid", caseSensitive: false) or contains(page.url.query, "denied", caseSensitive: false) or contains(page.url.query, "incorrect", caseSensitive: false)
+    or (page.source.url.path == page.url.path and performance.type == "navigate")
+| fields start_time, dt.rum.session.id, dt.rum.instance.id, frontend.name, browser.name,
+    geo.city.name, geo.country.iso_code
+| lookup [
+    fetch user.sessions
+    | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
+    | append [
+        fetch user.events
+        | filter characteristics.has_user_identifier == true and isNotNull(user.identifier)
+        | fields dt.rum.session.id, user.identifier, seen = start_time, open = 1
+      ]
+    | sort open asc, seen desc
+    | dedup dt.rum.session.id
+    | fields dt.rum.session.id, user.identifier
+  ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."
+| fieldsAdd user.identifier = session.user.identifier
+| fieldsRemove session.user.identifier, session.dt.rum.session.id
+| sort start_time desc
+| limit 50000

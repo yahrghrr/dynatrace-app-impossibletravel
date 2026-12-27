@@ -14,7 +14,7 @@ interface WidgetProps {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   /** IDs of the queries behind this widget. `log` stands for every log source. */
-  queries: ('rum-sightings' | 'coverage' | 'people' | 'rum-history' | 'log' | 'log-history')[];
+  queries: ('rum-sightings' | 'coverage' | 'people' | 'rum-history' | 'rum-failed-logins' | 'login-pages' | 'log' | 'log-history')[];
   /** What the app does with the rows afterwards */
   then: string;
   className?: string;

@@ -1,9 +1,9 @@
 import { detect, scoreApplications } from '../model/detect';
 import type { PlaceIndex } from '../model/places';
 import type { AppCoverage, Settings, Sighting } from '../model/types';
-import { addLogCoverage, buildHistory, countUsersByIp, logRows, rumCoverage, rumSightings, type Row } from './adapters';
+import { addLogCoverage, buildHistory, countUsersByIp, logRows, loginPages, rumCoverage, rumFailures, rumSightings, type Row } from './adapters';
 import { errorText, runDql, type QueryAnswer } from './grail';
-import { COVERAGE, PEOPLE, RUM_SIGHTINGS, logHistory, logSightings, rumHistory, type LogSource } from './queries';
+import { COVERAGE, PEOPLE, RUM_SIGHTINGS, logHistory, logSightings, LOGIN_PAGES, rumFailedLogins, rumHistory, type LogSource } from './queries';
 import type { AppResult, PersonDot, QueryRun, SourceHealth } from './result';
 
 const HISTORY_DAYS = 30;
@@ -34,11 +34,13 @@ export async function loadLive(window: Window, sources: LogSource[], settings: S
   const active = sources.filter((s) => s.enabled);
   const past = before(HISTORY_DAYS);
 
-  const [rum, coverageRows, peopleRows, rumPast, ...logs] = await Promise.all([
+  const [rum, coverageRows, peopleRows, rumPast, failed, pageRows, ...logs] = await Promise.all([
     run('rum-sightings', 'RUM sightings', RUM_SIGHTINGS, window),
     run('coverage', 'Coverage', COVERAGE, window),
     run('people', 'Sessions per place', PEOPLE, window),
     run('rum-history', 'RUM history', rumHistory(past.from, past.to), past),
+    run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(settings.loginPages), window),
+    run('login-pages', 'Login pages', LOGIN_PAGES, window),
     ...active.map(async (s) => {
       const [now, earlier] = await Promise.all([
         run(`log:${s.objectId}`, s.name, logSightings(s), window),
@@ -52,7 +54,7 @@ export async function loadLive(window: Window, sources: LogSource[], settings: S
   const sightings = [...rumSightings(rum.rows, places), ...fromLogs.flatMap((l) => l.parsed.sightings)];
   const allLogRows = fromLogs.flatMap((l) => l.now.rows.map((row) => ({ row, source: l.source })));
   const locatedKeys = new Set(fromLogs.flatMap((l) => l.parsed.sightings.filter((s) => s.point).map((s) => s.id)));
-  const activity = fromLogs.flatMap((l) => l.parsed.activity);
+  const activity = [...rumFailures(failed.rows), ...fromLogs.flatMap((l) => l.parsed.activity)];
   const cases = detect(
     { sightings, activity, history: buildHistory([...rumPast.rows, ...logs.flatMap((l) => l.earlier.rows)]), usersByIp: countUsersByIp(allLogRows.map((r) => r.row)) },
     settings,
@@ -78,6 +80,7 @@ export async function loadLive(window: Window, sources: LogSource[], settings: S
     window, runs, cases, sightings, activity, coverage, health,
     applications: scoreApplications(coverage, cases),
     people: dots(peopleRows.rows, sightings, places),
+    loginPages: loginPages(coverageRows.rows, pageRows.rows),
     unmatchedPlaces: [...unmatched].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     withPlace: sightings.filter((s) => s.place.city).length,
   };

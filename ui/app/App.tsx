@@ -58,6 +58,7 @@ const Notices = () => {
   const { demo, error, settingsError, result, loading, setDemo } = useStore();
   if (demo) return null;
   const failed = result?.runs.filter((r) => r.error) ?? [];
+  const hidden = result?.coverage.reduce((n, c) => n + (c.hiddenUser ?? 0), 0) ?? 0;
   const empty = result && !loading && result.health.every((h) => h.records === 0) && failed.length === 0;
   return (
     <>
@@ -67,6 +68,14 @@ const Notices = () => {
         <MessageContainer variant="warning">
           <MessageContainer.Title>{`${failed.length} of ${result?.runs.length} queries failed, so results are incomplete`}</MessageContainer.Title>
           <MessageContainer.Description>{failed.map((r) => `${r.title}: ${r.error}`).join(' · ')}</MessageContainer.Description>
+        </MessageContainer>
+      )}
+      {hidden > 0 && (
+        <MessageContainer variant="warning">
+          <MessageContainer.Title>{`You cannot see the user of ${hidden === 1 ? '1 session' : `${hidden} sessions`}, so cases may be missing`}</MessageContainer.Title>
+          <MessageContainer.Description>
+            Dynatrace recorded a user ID, but hides it from your account. Ask an admin for this permission: <code>ALLOW storage:fieldsets:read WHERE storage:fieldset-name="builtin-sensitive-user-events-and-sessions";</code>
+          </MessageContainer.Description>
         </MessageContainer>
       )}
       {empty && (

@@ -89,7 +89,8 @@ function collectEvidence(rule: RuleId, a: Located, b: Located, input: DetectInpu
   if (past?.isps.size && [a, b].some((x) => x.isp && !past.isps.has(x.isp))) evidence.push('newIsp');
 
   const mine = b.userKey ? input.activity.filter((e) => e.userKey === b.userKey) : [];
-  const failedLoginsBefore = mine.filter((e) => e.kind === 'failed-login' && e.time <= b.firstSeen && e.time >= b.firstSeen - HOUR).length;
+  const failures = mine.filter((e) => e.kind === 'failed-login' && e.time <= b.firstSeen && e.time >= b.firstSeen - HOUR);
+  const failedLoginsBefore = Math.max(...(['log', 'rum'] as const).map((from) => failures.filter((e) => e.from === from).length));
   const sensitiveAfter = mine.filter((e) => e.kind === 'sensitive' && e.time >= b.firstSeen && e.time <= b.firstSeen + HOUR).length;
   if (failedLoginsBefore) evidence.push('failedLogins');
   if (sensitiveAfter) evidence.push('sensitiveAction');
@@ -211,21 +212,30 @@ export function manyPlaces(sightings: Sighting[], limit: number): ManyPlaces[] {
   return out;
 }
 
-export interface FailedLoginGroup { subject: string; kind: 'user' | 'address'; count: number; last: number }
+export interface FailedLoginGroup { subject: string; kind: 'user' | 'address' | 'device'; count: number; last: number }
 
+/** Counts per user, per address in logs, and per device for RUM sessions without a user. */
 export function failedLogins(activity: Activity[], limit: number): FailedLoginGroup[] {
-  const groups = new Map<string, FailedLoginGroup>();
+  const groups = new Map<string, FailedLoginGroup & { from: Activity['from'] }>();
   for (const e of activity) {
     if (e.kind !== 'failed-login') continue;
-    for (const [kind, subject] of [['user', e.userKey], ['address', e.ip]] as const) {
-      if (!subject) continue;
-      const g = groups.get(`${kind}${subject}`) ?? { subject, kind, count: 0, last: 0 };
+    const device = e.userKey ? undefined : e.instanceId;
+    for (const [kind, key, subject] of [['user', e.userKey, e.userKey], ['address', e.ip, e.ip], ['device', device, e.client ?? device]] as const) {
+      if (!key || !subject) continue;
+      const id = [e.from, kind, key].join('\n');
+      const g = groups.get(id) ?? { subject, kind, count: 0, last: 0, from: e.from };
       g.count++;
       g.last = Math.max(g.last, e.time);
-      groups.set(`${kind}${subject}`, g);
+      groups.set(id, g);
     }
   }
-  return [...groups.values()].filter((g) => g.count >= limit).sort((a, b) => b.count - a.count);
+  // RUM and a log can both report one attempt, so the larger count is kept instead of the sum.
+  const best = new Map<string, FailedLoginGroup>();
+  for (const [id, { from, ...g }] of groups) {
+    const key = id.slice(from.length);
+    if (g.count > (best.get(key)?.count ?? 0)) best.set(key, g);
+  }
+  return [...best.values()].filter((g) => g.count >= limit).sort((a, b) => b.count - a.count);
 }
 
 /** Users with log activity and no RUM session. Empty when there is no RUM data to compare with. */

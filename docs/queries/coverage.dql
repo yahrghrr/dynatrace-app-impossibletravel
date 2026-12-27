@@ -2,6 +2,7 @@
 fetch user.events
 | filter dt.rum.user_type == "real_user"
 | summarize located = countIf(isNotNull(geo.city.name) or isNotNull(geo.location.latitude)),
+    flagged = countIf(characteristics.has_user_identifier == true),
     by: { frontend.name, dt.rum.session.id }
 | lookup [
     fetch user.sessions
@@ -20,6 +21,7 @@ fetch user.events
     sessions = count(),
     usable = countIf(located > 0 and isNotNull(session.user.identifier)),
     without_user_id = countIf(isNull(session.user.identifier)),
+    hidden_user_id = countIf(flagged > 0 and isNull(session.user.identifier)),
     identified_users = countDistinct(session.user.identifier)
   }, by: { frontend.name }
 | sort sessions desc

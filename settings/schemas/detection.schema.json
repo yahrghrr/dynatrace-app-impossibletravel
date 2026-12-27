@@ -2,7 +2,7 @@
   "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
   "dynatrace": "1",
   "schemaId": "detection",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Impossible Travel: detection limits",
   "description": "Limits, known exits and accounts to leave out",
   "multiObject": false,
@@ -37,6 +37,9 @@
     },
     "excludedUsers": {
       "displayName": "Accounts to leave out", "description": "Service and shared accounts", "type": "list", "items": { "type": "text" }, "minObjects": 0, "maxObjects": 100, "default": [], "nullable": false
+    },
+    "loginPages": {
+      "displayName": "Login pages", "description": "One line per application, such as: Web shop => /app/login", "type": "list", "items": { "type": "text" }, "minObjects": 0, "maxObjects": 100, "default": [], "nullable": false
     }
   }
 }

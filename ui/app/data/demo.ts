@@ -123,8 +123,8 @@ export function demoData(): DemoData {
       };
       history.set(userKey ?? device, known);
     }
-    for (let n = 0; n < (s.failed ?? 0); n++) activity.push({ userKey: userKey!, time: seenAtB - (n + 1) * MIN, kind: 'failed-login', ip: b.ip, application: s.app });
-    for (let n = 0; n < (s.sensitive ?? 0); n++) activity.push({ userKey: userKey!, time: seenAtB + (n + 6) * MIN, kind: 'sensitive', ip: b.ip, application: s.app });
+    for (let n = 0; n < (s.failed ?? 0); n++) activity.push({ userKey: userKey!, time: seenAtB - (n + 1) * MIN, from: 'log', kind: 'failed-login', ip: b.ip, application: s.app });
+    for (let n = 0; n < (s.sensitive ?? 0); n++) activity.push({ userKey: userKey!, time: seenAtB + (n + 6) * MIN, from: 'log', kind: 'sensitive', ip: b.ip, application: s.app });
   });
 
   // Ordinary people who moved at ordinary speed, so that detection also has something to reject.
@@ -146,7 +146,7 @@ export function demoData(): DemoData {
     }));
   // Someone guessing passwords from one address.
   for (let i = 0; i < 46; i++)
-    activity.push({ userKey: `user${i % 23}@example.com`, time: NOW - (400 - i * 2) * MIN, kind: 'failed-login', ip: '198.51.100.77', application: 'Retail Banking Web' });
+    activity.push({ userKey: `user${i % 23}@example.com`, time: NOW - (400 - i * 2) * MIN, from: 'log', kind: 'failed-login', ip: '198.51.100.77', application: 'Retail Banking Web' });
 
   const coverage: AppCoverage[] = [
     // application, sessions, without user, usable %, identified users

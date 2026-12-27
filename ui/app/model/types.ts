@@ -43,13 +43,18 @@ export interface Sighting {
   records: number;
 }
 
-/** A log record that is not a sighting on its own: a failed login or a transaction. */
+/** Something that is not a sighting on its own: a failed login or a transaction. */
 export interface Activity {
-  userKey: string;
+  /** null for a failed login in a RUM session where nobody logged in afterwards */
+  userKey: string | null;
+  from: 'log' | 'rum';
   time: number;
   kind: 'failed-login' | 'sensitive';
   ip?: string;
   application?: string;
+  /** RUM only: the browser, and words that describe it to a person */
+  instanceId?: string;
+  client?: string;
 }
 
 /** What was seen for a user, or for a device without a user, before the time window. */
@@ -59,6 +64,12 @@ export interface History {
   instances: Set<string>;
   /** Place key to number of days on which it was seen */
   days: Map<string, number>;
+}
+
+export interface LoginPage {
+  application: string;
+  /** Part of the page address, such as /app/login */
+  address: string;
 }
 
 export interface Settings {
@@ -73,8 +84,10 @@ export interface Settings {
   excludedUsers: string[];
   /** Countries, or cities 100 km apart, in one day before a user is flagged */
   maxPlacesPerDay: number;
-  /** Failed logins per user or address before they are flagged */
+  /** Failed logins per user, address or device before they are flagged */
   failedLoginLimit: number;
+  /** Login pages that an admin entered, for applications where the automatic choice is missing or wrong */
+  loginPages: LoginPage[];
 }
 
 export interface ScorePart {
@@ -112,6 +125,8 @@ export interface AppCoverage {
   usable: number;
   identifiedUsers: number;
   withoutUser: number;
+  /** Sessions that carry a user ID which the viewer may not see */
+  hiddenUser?: number;
 }
 
 export interface ApplicationScore extends AppCoverage {

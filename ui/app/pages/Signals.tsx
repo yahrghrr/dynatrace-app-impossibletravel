@@ -20,14 +20,15 @@ export const Signals = () => {
   const failures = failedLogins(result.activity, settings.failedLoginLimit);
   const users = failures.filter((f) => f.kind === 'user');
   const addresses = failures.filter((f) => f.kind === 'address');
+  const devices = failures.filter((f) => f.kind === 'device');
   const backend = withoutFrontend(result.sightings);
   const hasRum = result.sightings.some((s) => s.source.startsWith('rum'));
   const critical = openCases.filter((c) => c.band === 'critical').length;
-  const top = addresses[0] ?? users[0];
+  const top = failures[0];
   const cards: { title: string; band: Band | null; value: string; text: string; detail: string; queries: React.ComponentProps<typeof Widget>['queries']; then: string }[] = [
     { title: 'Impossible travel', band: critical ? 'critical' : openCases[0]?.band ?? null, value: plural(openCases.length, 'case'), text: 'One account, device or session in two places too far apart.', detail: `${critical} critical`, queries: ['rum-sightings', 'log'], then: 'see the Cases page for each trip.' },
     { title: 'Too many places in a day', band: places.length ? 'medium' : null, value: plural(places.length, 'user'), text: `More than ${settings.maxPlacesPerDay} places in one day, even if each trip was possible.`, detail: places[0] ? `${places[0].userKey}: ${places[0].places.slice(0, 6).join(', ')}` : 'Nobody is over the limit', queries: ['rum-sightings', 'log'], then: 'places closer than 100 km count as one, and distinct places are counted per user and UTC day.' },
-    { title: 'Repeated failed logins', band: addresses.length ? 'high' : users.length ? 'medium' : null, value: `${plural(users.length, 'user')}, ${plural(addresses.length, 'address', 'addresses')}`, text: `At least ${settings.failedLoginLimit} failures in the time window, for one user or from one address.`, detail: top ? `Most: ${top.count} for ${top.subject}` : 'Nothing over the limit', queries: ['log'], then: 'failed results are counted per user and per address.' },
+    { title: 'Repeated failed logins', band: addresses.length ? 'high' : failures.length ? 'medium' : null, value: `${plural(users.length, 'user')}, ${plural(addresses.length, 'address', 'addresses')}${devices.length ? `, ${plural(devices.length, 'device')}` : ''}`, text: `At least ${settings.failedLoginLimit} failures in the time window, for one user, from one address, or on one device where nobody logged in.`, detail: top ? `Most: ${top.count} for ${top.subject}` : 'Nothing over the limit', queries: ['rum-failed-logins', 'log'], then: 'failures are counted per user and per address, or per device if a RUM session has no user. If RUM and a log report the same user, the larger count is used.' },
     { title: 'Backend activity without a frontend', band: backend.length ? 'medium' : null, value: hasRum ? plural(backend.length, 'user') : 'Needs RUM', text: 'Log activity by users who have no RUM session.', detail: hasRum ? (backend.slice(0, 3).join(', ') || 'Every log user also has a RUM session') : 'There is no RUM data to compare with', queries: ['rum-sightings', 'log'], then: 'log users without any RUM session in the time window are counted.' },
   ];
   return (

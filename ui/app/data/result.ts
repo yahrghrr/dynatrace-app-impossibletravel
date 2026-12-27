@@ -1,7 +1,7 @@
 import type { Activity, AppCoverage, ApplicationScore, Sighting, TravelCase } from '../model/types';
 import { detect, scoreApplications } from '../model/detect';
 import { DEMO_SETTINGS, DEMO_WINDOW, demoData } from './demo';
-import { COVERAGE, EXAMPLE_LOCATION, EXAMPLE_RECORDS, PEOPLE, RUM_SIGHTINGS, logSightings, rumHistory, type LogSource } from './queries';
+import { COVERAGE, EXAMPLE_LOCATION, EXAMPLE_RECORDS, PEOPLE, LOGIN_PAGES, RUM_SIGHTINGS, logSightings, rumFailedLogins, rumHistory, type LogSource } from './queries';
 
 export interface QueryRun {
   id: string;
@@ -38,6 +38,8 @@ export interface AppResult {
   applications: ApplicationScore[];
   health: SourceHealth[];
   people: PersonDot[];
+  /** Applications in RUM, with the login page that was found for each */
+  loginPages: { application: string; found?: string }[];
   unmatchedPlaces: { name: string; count: number }[];
   /** Sightings that name a city, whether or not it could be placed */
   withPlace: number;
@@ -61,12 +63,14 @@ export function demoResult(): AppResult {
     runs: [
       run('rum-sightings', 'RUM sightings', RUM_SIGHTINGS), run('coverage', 'Coverage', COVERAGE), run('people', 'Sessions per place', PEOPLE),
       run('rum-history', 'RUM history', rumHistory(past, window.from)),
+      run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(DEMO_SETTINGS.loginPages)), run('login-pages', 'Login pages', LOGIN_PAGES),
       ...DEMO_SOURCES.map((s) => run(`log:${s.objectId}`, s.name, logSightings(s))),
     ],
     health: [
       { name: 'RUM events and sessions', kind: 'rum', records: sessions, usablePercent: (100 * usable) / sessions, queryId: 'coverage' },
       { name: 'Login logs', kind: 'login', records: 18240, usablePercent: 88, queryId: 'log:demo-login' },
     ],
+    loginPages: data.coverage.map((c, i) => ({ application: c.application, found: i % 3 === 2 ? undefined : '/login' })),
     unmatchedPlaces: [], withPlace: data.sightings.length,
   };
 }
