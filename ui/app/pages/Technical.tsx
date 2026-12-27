@@ -70,7 +70,7 @@ app score    = 100 × (1 − e^(−rate))`}</pre>
       <div className="grid g3">
         <section className="card"><b>How a city becomes a point</b><p className="muted">Web RUM names a city but gives no coordinates. The app carries a public list from GeoNames (CC BY 4.0) with every place above 1,000 people, and matches country, region and city in your browser. If a name could mean two places far apart, the sighting gets no point, because a wrong guess could invent a trip.</p></section>
         <section className="card"><b>What lowers confidence</b><p className="muted">A wide location error, a user matched across systems by a mapping, a session without a user, or two points that are close compared with their error.</p></section>
-        <section className="card"><b>What the score cannot prove</b><p className="muted">It shows that two sightings do not fit one traveller. It does not show who was at the keyboard, and an unlisted VPN can look the same. RUM names the user when a session ends, so a RUM case can appear hours later.</p></section>
+        <section className="card"><b>What the score cannot prove</b><p className="muted">It shows that two sightings do not fit one traveller. It does not show who was at the keyboard, and an unlisted VPN can look the same. A RUM case can appear as soon as the events of an open session carry the user ID. If only the session record holds it, the case appears after the session has ended.</p></section>
       </div>
     </>
   );

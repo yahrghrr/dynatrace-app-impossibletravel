@@ -2,7 +2,7 @@
 
 A Dynatrace app that finds accounts used from two places too far apart for one person to travel between in the time available. It combines Real User Monitoring (RUM) with login and transaction logs, scores each case and each application, and shows how it reached every score.
 
-> **Status: first version.** Demo mode, live RUM, live logs and case verdicts work when someone opens the app. Scheduled runs and alerts are not built yet. The app's queries were run on a real environment over invented rows, which found every planted trip and no others. That environment had no RUM data, so real RUM sessions are still untested. The pictures show demo mode, with invented data.
+> **Status: first version.** Demo mode, live RUM, live logs and case verdicts work when someone opens the app. Scheduled runs and alerts are not built yet. The app's queries were run on a real environment over invented rows, which found every planted trip and no others. Real RUM sessions have only been tried in small numbers. The pictures show demo mode, with invented data.
 
 ![A globe with user locations and suspicious trips drawn as arcs, next to application risk and a list of cases](docs/images/overview.png)
 
@@ -387,7 +387,7 @@ flowchart TB
 | When it runs | When someone opens the app or refreshes | A scheduled run in an app function is planned. Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory |
 | Storage | App state holds a hashed case ID and its verdict for 60 days | Raw data stays in Grail |
 
-> **Accepted limit: RUM cases are not instant.** The user comes from the session record. A web session ends after 30 minutes without activity and can last 6 hours, so a RUM case can appear well after the event. Login logs can shorten the delay.
+> **Timing of RUM cases.** Dynatrace writes the session record only after a session has ended, which takes about 30 minutes without activity. The app therefore also reads the user ID from the events of open sessions. If an application's events do not carry it, for example because the ID is only added to the session, the case appears after the session has ended.
 
 The app does not block logins. That remains the job of the identity provider.
 
