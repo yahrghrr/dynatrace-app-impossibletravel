@@ -1,0 +1,150 @@
+// The queries behind every widget. docs/queries holds the same text, and a test keeps them equal.
+export interface LogSource {
+  /** Settings object ID. Missing until it is saved. */
+  objectId?: string;
+  version?: string;
+  name: string;
+  kind: 'login' | 'transaction';
+  recordsQuery: string;
+  locationQuery: string;
+  /** True when its user names were matched to RUM users through a mapping */
+  mappedUsers: boolean;
+  enabled: boolean;
+}
+
+/** Shown to the person in the DQL tab, and sent to Grail unchanged. */
+export interface QueryText {
+  id: string;
+  title: string;
+  query: string;
+}
+
+export const RECORD_LIMIT = 50_000;
+
+const USERS = `| lookup [
+    fetch user.sessions
+    | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier
+  ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."`;
+
+export const RUM_SIGHTINGS = `// One row per session, client and place. Rows without a user ID go to the Unidentified section
+fetch user.events
+| filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
+| summarize {
+    first_seen = min(start_time),
+    last_seen = max(end_time),
+    records = count(),
+    latitude = takeAny(geo.location.latitude),
+    longitude = takeAny(geo.location.longitude),
+    rooted = max(toLong(device.is_rooted)),
+    webdriver = max(toLong(browser.is_webdriver))
+  },
+  by: { dt.rum.session.id, dt.rum.instance.id, frontend.name,
+        browser.name, os.name, client.isp,
+        geo.city.name, geo.region.name, geo.country.iso_code }
+${USERS}
+| fieldsAdd user.identifier = session.user.identifier
+| fieldsRemove session.user.identifier, session.dt.rum.session.id
+| sort first_seen desc
+| limit ${RECORD_LIMIT}`;
+
+export const COVERAGE = `// Identified users per application, and the share of sessions that can be assessed
+fetch user.events
+| filter dt.rum.user_type == "real_user"
+| summarize located = countIf(isNotNull(geo.city.name) or isNotNull(geo.location.latitude)),
+    by: { frontend.name, dt.rum.session.id }
+${USERS}
+| summarize {
+    sessions = count(),
+    usable = countIf(located > 0 and isNotNull(session.user.identifier)),
+    without_user_id = countIf(isNull(session.user.identifier)),
+    identified_users = countDistinct(session.user.identifier)
+  }, by: { frontend.name }
+| sort sessions desc`;
+
+export const PEOPLE = `// Dots on the globe: sessions per place
+fetch user.events
+| filter dt.rum.user_type == "real_user" and isNotNull(geo.city.name)
+| summarize sessions = countDistinct(dt.rum.session.id),
+    by: { geo.city.name, geo.region.name, geo.country.iso_code }
+| sort sessions desc
+| limit 2000`;
+
+/** Runs over the days before the time window, so that "new" has something to be compared with. */
+export const rumHistory = (from: string, to: string): string => `// Places, providers and devices each user had before the time window
+fetch user.events, from: "${from}", to: "${to}"
+| filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
+| lookup [
+    fetch user.sessions, from: "${from}", to: "${to}"
+    | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier
+  ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."
+| summarize days = countDistinct(bin(start_time, 24h)),
+    by: { user = session.user.identifier, instance = dt.rum.instance.id, isp = client.isp,
+          country = geo.country.iso_code, region = geo.region.name, city = geo.city.name }
+| limit ${RECORD_LIMIT}`;
+
+const tidy = (q: string) => q.trim().replace(/[\s|]+$/, '');
+
+/**
+ * Joins the two queries an admin entered. The empty rows declare the optional columns, so a query
+ * may leave them out. Everything else is the admin's own text.
+ */
+export function logBase(s: Pick<LogSource, 'recordsQuery' | 'locationQuery'>): string {
+  return `${tidy(s.recordsQuery)}
+| append [ data record(result = "", app = "", ip = "") | limit 0 ]
+| lookup [
+${tidy(s.locationQuery)}
+| append [ data record(join_key = "", country = "", region = "", city = "", latitude = 0.0, longitude = 0.0) | limit 0 ]
+  ], sourceField: join_key, lookupField: join_key, prefix: "loc."`;
+}
+
+export function logSightings(s: Pick<LogSource, 'recordsQuery' | 'locationQuery'>, limit = RECORD_LIMIT): string {
+  return `${logBase(s)}
+| fields time, user = toString(user), join_key = toString(join_key), result = toString(result), app = toString(app), ip = toString(ip),
+    country = toString(loc.country), region = toString(loc.region), city = toString(loc.city),
+    latitude = toDouble(loc.latitude), longitude = toDouble(loc.longitude)
+| sort time desc
+| limit ${limit}`;
+}
+
+export function logHistory(s: Pick<LogSource, 'recordsQuery' | 'locationQuery'>): string {
+  return `${logBase(s)}
+| filter isNotNull(user) and isNotNull(loc.country)
+| summarize days = countDistinct(bin(time, 24h)),
+    by: { user = toString(user), country = toString(loc.country), region = toString(loc.region), city = toString(loc.city) }
+| limit ${RECORD_LIMIT}`;
+}
+
+export const EXAMPLE_RECORDS = `// Example for the "Log records" field: logins written as JSON
+fetch logs
+| filter contains(content, "\\"action\\":\\"login\\"")
+| parse content, "JSON:event"
+| fields time = timestamp,
+    user = event[username],
+    result = event[outcome],
+    app = event[application],
+    ip = event[client_ip],
+    join_key = event[request_id]`;
+
+export const EXAMPLE_LOCATION = `// Example for the "Location" field: the same JSON logs carry a geo object
+fetch logs
+| filter contains(content, "\\"action\\":\\"login\\"")
+| parse content, "JSON:event"
+| filter isNotNull(event[geo][country])
+| fields join_key = event[request_id],
+    country = event[geo][country],
+    region = event[geo][region],
+    city = event[geo][city],
+    latitude = event[geo][lat],
+    longitude = event[geo][lon]`;
+
+/** Written to docs/queries by `npm run docs:queries`. */
+export const DOC_QUERIES: Record<string, string> = {
+  'rum-sightings': RUM_SIGHTINGS,
+  coverage: COVERAGE,
+  'people-by-place': PEOPLE,
+  'rum-history': rumHistory('<30 days before the window>', '<start of the window>'),
+  'example-log-records': EXAMPLE_RECORDS,
+  'example-log-location': EXAMPLE_LOCATION,
+};

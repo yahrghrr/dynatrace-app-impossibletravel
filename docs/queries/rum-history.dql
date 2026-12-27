@@ -1,0 +1,12 @@
+// Places, providers and devices each user had before the time window
+fetch user.events, from: "<30 days before the window>", to: "<start of the window>"
+| filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
+| lookup [
+    fetch user.sessions, from: "<30 days before the window>", to: "<start of the window>"
+    | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier
+  ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."
+| summarize days = countDistinct(bin(start_time, 24h)),
+    by: { user = session.user.identifier, instance = dt.rum.instance.id, isp = client.isp,
+          country = geo.country.iso_code, region = geo.region.name, city = geo.city.name }
+| limit 50000

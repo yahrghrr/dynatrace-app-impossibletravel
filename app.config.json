@@ -1,0 +1,24 @@
+{
+  "$schema": "./.dt-app/app.config.schema.json",
+  "environmentUrl": "https://your-environment-id.apps.dynatrace.com/",
+  "app": {
+    "name": "Impossible Travel",
+    "version": "0.1.2",
+    "description": "Finds accounts used in two places too far apart for one traveller",
+    "id": "my.impossible.travel",
+    "icon": "./ui/assets/icon.svg",
+    "scopes": [
+      { "name": "storage:user.events:read", "comment": "RUM events: places, devices and times" },
+      { "name": "storage:user.sessions:read", "comment": "RUM sessions: the user behind each session" },
+      { "name": "storage:logs:read", "comment": "Login and transaction logs that an admin connects" },
+      { "name": "storage:buckets:read", "comment": "The buckets that hold RUM and log data" },
+      { "name": "storage:fieldsets:read", "comment": "User identifiers and locations, which are hidden by default" },
+      { "name": "storage:files:read", "comment": "Lookup tables that an admin's location query may use" },
+      { "name": "state:app-states:read", "comment": "Verdicts on cases" },
+      { "name": "state:app-states:write", "comment": "Verdicts on cases" },
+      { "name": "state:app-states:delete", "comment": "Setting a case back to open" },
+      { "name": "app-settings:objects:read", "comment": "Log queries, limits and known exits" },
+      { "name": "app-settings:objects:write", "comment": "Changing them. Grant this to admins only" }
+    ]
+  }
+}

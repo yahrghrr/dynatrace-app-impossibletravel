@@ -1,0 +1,36 @@
+{
+  "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
+  "dynatrace": "1",
+  "schemaId": "log-source",
+  "version": "1.0.0",
+  "displayName": "Impossible Travel: log sources",
+  "description": "Two DQL queries per log source: one for the records, one for their location",
+  "multiObject": true,
+  "maxObjects": 20,
+  "summaryPattern": "{name}",
+  "ordered": false,
+  "maturity": "EARLY_ADOPTER",
+  "properties": {
+    "enabled": { "displayName": "Enabled", "type": "boolean", "default": true, "nullable": false },
+    "name": {
+      "displayName": "Name", "type": "text", "default": "", "nullable": false,
+      "constraints": [{ "type": "LENGTH", "minLength": 1, "maxLength": 80 }]
+    },
+    "kind": {
+      "displayName": "Kind", "description": "login or transaction", "type": "text", "default": "login", "nullable": false,
+      "constraints": [{ "type": "PATTERN", "pattern": "^(login|transaction)$", "customMessage": "Use login or transaction" }]
+    },
+    "recordsQuery": {
+      "displayName": "Log records query", "type": "text", "default": "", "nullable": false,
+      "constraints": [{ "type": "LENGTH", "minLength": 1, "maxLength": 5000 }]
+    },
+    "locationQuery": {
+      "displayName": "Location query", "type": "text", "default": "", "nullable": false,
+      "constraints": [{ "type": "LENGTH", "minLength": 1, "maxLength": 5000 }]
+    },
+    "mappedUsers": {
+      "displayName": "User names are mapped", "description": "The query translates log user names into RUM user IDs. Lowers confidence slightly",
+      "type": "boolean", "default": false, "nullable": false
+    }
+  }
+}
