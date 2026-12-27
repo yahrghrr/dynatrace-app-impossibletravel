@@ -1,0 +1,10 @@
+// Example for the "Log records" field: logins written as JSON
+fetch logs
+| filter contains(content, "\"action\":\"login\"")
+| parse content, "JSON:event"
+| fields time = timestamp,
+    user = event[username],
+    result = event[outcome],
+    app = event[application],
+    ip = event[client_ip],
+    join_key = event[request_id]

@@ -18,6 +18,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
   if (pathname === '/land') return res.end(land);
+  const query = pathname.match(/^\/queries\/([\w-]+\.dql)$/);
+  if (query) return res.end(await readFile(resolve(root, '../../queries', query[1])));
   const file = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
   if (!file.startsWith(root.replace(/[\\/]$/, '') + sep)) return res.writeHead(403).end();
   try {
@@ -38,8 +40,8 @@ const open = async (view, viewport, deviceScaleFactor) => {
   return page;
 };
 
-for (const view of ['overview', 'case', 'signals', 'recommendations', 'technical']) {
-  const page = await open(view, { width: 1440, height: 900 }, 2);
+for (const view of ['overview', 'case', 'signals', 'recommendations', 'setup', 'dql', 'technical']) {
+  const page = await open(view, { width: 1440, height: view === 'dql' ? 800 : 900 }, 2);
   await page.screenshot({ path: join(out, `${view}.png`) });
   await page.close();
 }

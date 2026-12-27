@@ -18,8 +18,8 @@ export const EVIDENCE = {
 // Location sources: radius in km and location quality.
 export const PRECISION = {
   gps: { radius: 10, quality: 0.95, label: 'Mobile GPS' },
-  log: { radius: 50, quality: 0.9, label: 'Log GeoIP' },
-  city: { radius: 50, quality: 0.8, label: 'RUM city from IP' },
+  log: { radius: 50, quality: 0.9, label: 'Log query coordinates' },
+  city: { radius: 50, quality: 0.8, label: 'City lookup (RUM or logs)' },
 };
 export const IDENTITY = { same: 1.0, mapped: 0.9, device: 0.6 };
 

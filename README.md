@@ -6,7 +6,7 @@ A planned Dynatrace app that finds accounts used from two places too far apart f
 
 ![A rotating globe with user locations and suspicious trips drawn as arcs](docs/images/globe.gif)
 
-**Contents:** [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Open questions](#open-questions)
+**Contents:** [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [DQL tabs](#dql-tabs) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Future releases](#future-releases) · [Open questions](#open-questions)
 
 ## Use cases
 
@@ -28,6 +28,8 @@ All limits are settings. Staff rules need a site list with each site's time zone
 ## Screens
 
 ### Overview
+
+Every widget that shows data has a **View** and a **DQL** tab, described under [DQL tabs](#dql-tabs).
 
 The globe turns slowly and shows where users are. Arcs are open cases, coloured by risk. Selecting an arc or a table row stops the globe and turns it to that trip.
 
@@ -51,6 +53,12 @@ Actions to take, ordered by risk. Some respond to a case, and others close a gap
 
 ![Six recommendations and the share of usable sessions per application](docs/images/recommendations.png)
 
+### Data setup
+
+Where an admin enters the queries for each log source. See [Log sources](#log-sources).
+
+![Two DQL editors for log records and location, with a test result and preview](docs/images/setup.png)
+
 ### Technical design
 
 The method, weights and data fields inside the app, so that a reviewer can check an assessment without reading code.
@@ -66,37 +74,75 @@ The method, weights and data fields inside the app, so that a reviewer can check
 | `user.events`, mobile | Sightings | Coordinates where the app has location permission, otherwise a city from the IP address | Mobile RUM and user identification |
 | `user.events`, web | Sightings | City, region and country names, **without coordinates** | Web RUM and user identification |
 | `user.sessions` | The user behind each session | Country only | None beyond RUM |
-| `logs`: logins | Sightings, failed logins | Coordinates and an error radius, once the GeoIP processor is set up | Log ingest, parsing and GeoIP lookup |
-| `logs`: transactions | Sensitive actions, sightings | As for logins | Log ingest and parsing. Keep payloads out unless they are needed |
+| `logs`: logins | Sightings, failed logins | Whatever the log holds: coordinates, or a city and country | Log ingest and two queries in the app |
+| `logs`: transactions | Sensitive actions, sightings | As for logins | Log ingest and two queries in the app. Keep payloads out unless they are needed |
+| Lookup table of places | Turning a city name into a point | City centre | The app uploads it once |
 
-Two facts shape the design:
+### City lookup
 
-1. **Web RUM has no coordinates.** The [field reference](https://docs.dynatrace.com/docs/semantic-dictionary/model/rum/user-events) lists latitude and longitude as mobile only. The app therefore needs a bundled city list to turn a city, region and country into a point. It matches on all three, because city names repeat.
-2. **Logs need a GeoIP step.** The OpenPipeline [GeoIP lookup processor](https://docs.dynatrace.com/docs/platform/openpipeline/concepts/processing-stage) adds coordinates and an accuracy radius. It is in Early Access, so access must be requested. Without it, log records can still supply failed logins and sensitive actions, but not locations.
+The [field reference](https://docs.dynatrace.com/docs/semantic-dictionary/model/rum/user-events) lists latitude and longitude for mobile only, so web RUM gives a city, region and country by name. A [Grail lookup table](https://docs.dynatrace.com/docs/platform/grail/lookup-data) turns those names into a point:
+
+- The table is `/lookups/impossible_travel/places`, with the columns `key`, `latitude` and `longitude`. An admin uploads it from the app during setup, and DQL joins it to RUM or log rows.
+- It holds two kinds of key: `country|region|city`, and `country||city` for cities whose name is unique in their country. The first match wins.
+- If a city name is ambiguous and its region does not match, the sighting gets **no point**. A guess could place a user in the wrong city and invent a trip.
+- Lookup tables need a Dynatrace Platform Subscription, and reading them counts as query use.
+- Unmatched places are listed in the app, so an admin can add them.
+- The data will come from an open city list such as GeoNames, with its attribution. Its region names may not always match Dynatrace's, so the first build phase measures the match rate.
+
+Demo mode uses its own small list and needs no upload.
+
+### Log sources
+
+Log formats differ, so the app does not guess. For each source an admin fills in two DQL fields:
+
+| Field | Must return | May return |
+|---|---|---|
+| **1. Log records** | `time`, `user`, `join_key` | `result`, `app`, `ip` |
+| **2. Location** | `join_key`, `country` as a two-letter code | `region`, `city`, `latitude`, `longitude` |
+
+`join_key` links the two results. It can be a request ID when both come from the same log, or an IP address when the location is held elsewhere, such as in another log or a lookup table.
+
+The app picks the best location each row has:
+
+| The location query returns | Result |
+|---|---|
+| Latitude and longitude | Used as they are |
+| City and country | Matched in the city lookup |
+| Country only, or no row | Shown as context. The record can still add failed logins or a sensitive action, but opens no case |
+
+Before saving, **Test both queries** checks the columns, shows joined sample rows, and reports how many records have a user, a location and a match in RUM. The app sets the time window and a read limit, so the queries should not set their own. Every run uses the permissions of the person or workflow that runs it.
+
+Example queries for logins written as JSON: [log records](docs/queries/example-log-records.dql) and [location](docs/queries/example-log-location.dql). The app combines the two like this:
+
+```text
+<log records query>
+| lookup [ <location query> ], sourceField: join_key, lookupField: join_key,
+    fields: { country, region, city, latitude, longitude }
+```
 
 ### Fields
 
-| Purpose | RUM field | Log field after parsing |
+| Purpose | RUM field | Log column |
 |---|---|---|
-| User | `user.identifier` (on the session) | `audit.actor.id`, or the username you parse |
-| Session | `dt.rum.session.id` | `authentication.session.id` |
-| Device | `dt.rum.instance.id`, `device.model.identifier`, `os.name`, `browser.name` | None by default |
-| Time | `start_time`, `end_time` | `timestamp` |
-| Place | `geo.city.name`, `geo.region.iso_code`, `geo.country.iso_code` | `client.geo.city.name`, `client.geo.country.iso_code` |
-| Coordinates | `geo.location.latitude`, `geo.location.longitude` (mobile) | `client.geo.location.latitude`, `.longitude`, `.accuracy_radius` |
-| Network | `client.ip`, `client.isp` | `client.ip` |
-| Application | `frontend.name` | `authentication.application.name` |
-| Outcome | `user_action.name` | `authentication.result.status` |
+| User | `user.identifier` (on the session) | `user` |
+| Session or record | `dt.rum.session.id` | `join_key` |
+| Device | `dt.rum.instance.id`, `device.model.identifier`, `os.name`, `browser.name` | None |
+| Time | `start_time`, `end_time` | `time` |
+| Place | `geo.city.name`, `geo.region.name`, `geo.country.iso_code` | `city`, `region`, `country` |
+| Coordinates | `geo.location.latitude`, `geo.location.longitude` (mobile) | `latitude`, `longitude` |
+| Network | `client.isp` | `ip` |
+| Application | `frontend.name` | `app` |
+| Outcome | `user_action.name` | `result` |
 | Tampering | `device.is_rooted`, `browser.is_webdriver` | None |
 
-`client.ip`, `client.isp`, `browser.is_webdriver` and most of the `authentication.*` and `audit.*` fields are marked experimental, so the app reads them through one mapping layer.
+`client.isp` and `browser.is_webdriver` are marked experimental in Dynatrace, so the app reads fields through one mapping layer.
 
 ### Internal model
 
 Every source becomes a **sighting**: one user, in one place, for one stretch of time. Detection only sees sightings, so a new source needs an adapter and no change to the rules.
 
 ```ts
-type LocationSource = 'gps' | 'log-geoip' | 'rum-city' | 'region' | 'country';
+type LocationSource = 'gps' | 'log-coordinates' | 'city-lookup' | 'country';
 
 interface Sighting {
   userKey: string;                 // normalised identifier, used in memory only
@@ -136,40 +182,15 @@ interface ApplicationScore {
 
 ### Draft queries
 
-RUM sightings, with the user taken from the session:
+The queries are kept as files, and the mockups display the same files:
 
-```dql
-fetch user.events, from: now() - 24h
-| filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
-| summarize {
-    first_seen = min(start_time),
-    last_seen  = max(end_time),
-    lat = takeAny(geo.location.latitude),
-    lon = takeAny(geo.location.longitude)
-  },
-  by: { dt.rum.session.id, dt.rum.instance.id, frontend.name, client.isp,
-        geo.city.name, geo.region.iso_code, geo.country.iso_code }
-| join [
-    fetch user.sessions, from: now() - 24h
-    | filter isNotNull(user.identifier)
-    | fields dt.rum.session.id, user.identifier
-  ],
-  on: { dt.rum.session.id }, fields: { user.identifier }
-| sort first_seen asc
-```
-
-Login sightings, assuming the parsed fields above and a GeoIP prefix of `client`:
-
-```dql
-fetch logs, from: now() - 24h
-| filter isNotNull(authentication.result.status) and isNotNull(client.ip)
-| fields timestamp, audit.actor.id, authentication.application.name,
-    authentication.result.status, client.ip,
-    client.geo.city.name, client.geo.country.iso_code,
-    client.geo.location.latitude, client.geo.location.longitude,
-    client.geo.location.accuracy_radius
-| sort timestamp asc
-```
+| Query | Returns |
+|---|---|
+| [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session and place, with the user and coordinates |
+| [`people-by-place.dql`](docs/queries/people-by-place.dql) | Sessions per city, for the dots on the globe |
+| [`coverage.dql`](docs/queries/coverage.dql) | Identified users and usable sessions per application |
+| [`example-log-records.dql`](docs/queries/example-log-records.dql) | Example for the first log field |
+| [`example-log-location.dql`](docs/queries/example-log-location.dql) | Example for the second log field |
 
 ## Detection
 
@@ -178,6 +199,7 @@ flowchart LR
   A[RUM events] --> S[Sightings]
   B[RUM sessions] --> S
   C[Login and transaction logs] --> S
+  P[City lookup] --> D
   S --> D[Give each a point and an error radius]
   D --> E[Order by user and time]
   E --> F{Possible within<br/>airliner speed?}
@@ -188,7 +210,7 @@ flowchart LR
 
 1. **Collect** RUM and log records for the time window. Leave out synthetic tests and robots.
 2. **Identify.** Match RUM and log users on the same identifier, or on a mapping you supply. Records without a user are counted in coverage and are not scored.
-3. **Locate** each sighting, using the best source available.
+3. **Locate** each sighting with GPS, then log coordinates, then the city lookup.
 4. **Merge** nearby records from the same session and place into one sighting.
 5. **Compare** each sighting with the next one for that user, and with any it overlaps.
 6. **Test the trip.** Subtract both error radii from the great-circle distance, then divide by the time between leaving A and appearing at B. The result is the slowest speed that could explain both sightings.
@@ -199,9 +221,9 @@ flowchart LR
 | Source | Error radius | Quality |
 |---|--:|--:|
 | Mobile GPS | 10 km, the rounding Dynatrace applies when masking is on | 0.95 |
-| Log GeoIP | The record's own `accuracy_radius`, or 50 km if missing | 0.9 |
-| RUM city from an IP address | 50 km | 0.8 |
-| Region or country only | Too coarse | Shown as context, opens no case |
+| Coordinates from a log query | 50 km | 0.9 |
+| City lookup, for RUM or logs | 50 km | 0.8 |
+| Region or country only, or an ambiguous city | Too coarse | Shown as context, opens no case |
 
 The radii without a source and the quality values are starting assumptions to tune with real data.
 
@@ -211,7 +233,7 @@ The radii without a source and the quality values are starting assumptions to tu
 |---|---|
 | VPN, proxy or cloud desktop | A list of known exits, a check for exits shared by many users, and points off when the device is the same |
 | Mobile networks that route through another city | The error radius and the 300 km minimum |
-| Load balancer address in the logs | A setup check: the pipeline must parse the original client address |
+| Load balancer address in the logs | The test step in Data setup shows sample rows, so a single repeated place stands out |
 | Shared or service accounts | An exclusion list, and a recommendation to stop sharing |
 | Masked IP addresses | Dynatrace runs its RUM lookup on the masked address. The effect on accuracy has to be measured in the pilot |
 | Deleted or missing persistent cookie | The device counts as unknown, which is weaker than "different" |
@@ -292,6 +314,29 @@ The rules are in [`scoring.mjs`](docs/mockups/src/scoring.mjs), which also produ
 - **Review:** analysts mark cases as confirmed or expected, and the app reports the share confirmed in each band.
 - **Tuning on past data** before any alert is switched on.
 
+## DQL tabs
+
+Every widget that shows data has two tabs: **View**, and **DQL** with the query behind it.
+
+![The same widget on its View tab and its DQL tab](docs/images/dql.png)
+
+- The tab shows the exact query text, time window and time of the last run. The text can be copied or opened in Notebooks.
+- A widget that uses RUM and logs shows one query per source, including the log queries an admin entered.
+- Scores are calculated in the app after the query. For those widgets, the tab also lists the steps that follow and links to Technical design, because the query alone would not reproduce the score.
+- Cases are found by a scheduled run, so each run stores the queries it used. A later edit to a log source does not change what an older case shows.
+- In demo mode the tab shows the query that live mode would run, marked as not run.
+
+| Widget | Query |
+|---|---|
+| Globe: people | `people-by-place` |
+| Globe: arcs, case list, case details, case counts | `rum-sightings` and each log source |
+| Application risk | `rum-sightings`, each log source, and `coverage` |
+| Identified users, trust in the scores | `coverage` |
+| Signals | One query per signal, written when that signal is built |
+| Recommendations | The query behind the finding that triggered it |
+
+Explanations, such as the Technical design page, have no data and no DQL tab.
+
 ## Architecture
 
 ```mermaid
@@ -300,12 +345,12 @@ flowchart TB
     R[RUM web and mobile]
     L[Login and transaction logs]
   end
-  L --> P[OpenPipeline<br/>parse, GeoIP, mask]
   R --> G[(Grail)]
-  P --> G
+  L --> G
+  K[City lookup table] --> G
   G --> F[App function<br/>detect and score]
   W[Workflow schedule] --> F
-  C[App settings<br/>limits, exits, sites] --> F
+  C[App settings<br/>log queries, limits, exits, sites] --> F
   F --> ST[(App state<br/>cases without identities)]
   ST --> UI[App UI]
   G -- the viewer's own permissions --> UI
@@ -316,13 +361,15 @@ flowchart TB
 | Part | Choice | Reason |
 |---|---|---|
 | App | Dynatrace App Toolkit, React, TypeScript, Strato components | Standard for Dynatrace apps |
-| Globe | `three-globe`, bundled with land shapes and the city list | Strato's `MapView` is a flat map. Apps [cannot fetch from other domains](https://developer.dynatrace.com/develop/guides/security/configure-csp-rules/) in the browser, so no map tiles |
+| Globe | `three-globe`, bundled with land shapes | Strato's `MapView` is a flat map. Apps [cannot fetch from other domains](https://developer.dynatrace.com/develop/guides/security/configure-csp-rules/) in the browser, so no map tiles |
 | Globe fallback | A 2D canvas globe, as in the mockups | For browsers without WebGL, and for reduced motion |
 | Detection | A pure TypeScript module | The same code serves live mode, demo mode and tests |
 | Schedule | A workflow that calls the app function | Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory, so queries aggregate first and run in slices |
 | Case storage | App state, up to [10 MB per value and 50 MB per app](https://developer.dynatrace.com/develop/platform-services/services/state-service/) | Enough for case records. Raw data stays in Grail |
 
-**This is not real-time blocking.** The user comes from the session record. A web session ends after 30 minutes without activity and can last 6 hours, so a RUM case can appear well after the event. Login logs can shorten that delay. Blocking a login remains the job of the identity provider.
+> **Accepted limit: RUM cases are not instant.** The user comes from the session record. A web session ends after 30 minutes without activity and can last 6 hours, so a RUM case can appear well after the event. The app shows when RUM data was last complete. Login logs can shorten the delay.
+
+The app does not block logins. That remains the job of the identity provider.
 
 ## Privacy and permissions
 
@@ -331,6 +378,7 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 - **Identities are not stored in app state.** Every user of an app can read its state, so stored names would bypass Grail permissions. Cases keep session or log record references, and the app looks up the user with the viewer's own permissions.
 - **Viewers without access to sensitive fields** see city-level cases without the user's name.
 - **Logs are masked at ingest.** Drop passwords, tokens, full account numbers and unneeded payloads in OpenPipeline.
+- **Log queries are entered by admins only.** They run with the permissions of the viewer or the workflow, so a query cannot reveal logs that person or workflow could not read.
 - **A case is a reason to look**, and never proof about a person.
 
 | Permission | Why |
@@ -340,23 +388,27 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 | `storage:buckets:read` | The buckets that hold them |
 | `storage:fieldsets:read` for `builtin-sensitive-user-events-and-sessions` | User identifiers, IP addresses and coordinates, which are [hidden by default](https://docs.dynatrace.com/docs/observe/digital-experience/rum/permissions) |
 | `state:app-states:read`, `state:app-states:write` | Cases and review status |
-| `app-settings:objects:read` | Limits, exits and sites |
+| `storage:files:read` | The city lookup |
+| `storage:files:write`, admins only | Uploading the city lookup |
+| `app-settings:objects:read` | Log queries, limits, exits and sites |
+| `app-settings:objects:write`, admins only | Changing them |
 
 ### Setup checklist for live mode
 
 1. Send a user identifier with [RUM sessions](https://docs.dynatrace.com/docs/observe/digital-experience/rum/concepts/data-model), using the RUM API or an OpenPipeline rule. Use a stable internal ID instead of an email address if you can.
 2. Turn on persistent cookies for user tracking if your privacy rules allow it. They are off by default, and without them the app cannot recognise a returning browser.
 3. Ingest login logs with the original client IP address, the user, the result and a timestamp.
-4. Request the GeoIP lookup processor and set its prefix to `client`.
-5. Use the same user identifier in RUM and logs, or supply a mapping.
-6. List VPN, proxy and office exits.
+4. Upload the city lookup from Data setup.
+5. Enter and test the two queries for each log source.
+6. Use the same user identifier in RUM and logs, or supply a mapping.
+7. List VPN, proxy and office exits.
 
 ## Demo mode
 
 Demo mode lets someone explore the whole app without RUM, logs or special permissions.
 
 - A switch in the header turns it on, and a visible label stays on every screen.
-- It makes no queries. A fixed seed creates the same users, trips and signals each time.
+- It runs no queries. A fixed seed creates the same users, trips and signals each time.
 - Its sightings go through the real detection module, so demo scores follow the same rules.
 - It covers clear cases, false alarms, a low-coverage application and one that cannot be scored.
 - All names are invented and use `example.com`.
@@ -365,26 +417,38 @@ Demo mode lets someone explore the whole app without RUM, logs or special permis
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 0. Prove the risky parts | A bare app with a globe, plus both queries run on a real environment | The globe runs inside Dynatrace and the required fields hold data |
-| 1. Demo app | All five screens on demo data | Selecting any case turns the globe to its two points |
-| 2. Detection | Scoring module, city list, unit tests | The worked example and edge cases pass |
+| 0. Prove the risky parts | A bare app with a globe, plus the draft queries and city lookup run on a real environment | The globe runs inside Dynatrace, the required fields hold data, and the city match rate is known |
+| 1. Demo app | All six screens and the DQL tabs on demo data | Selecting any case turns the globe to its two points |
+| 2. Detection | Scoring module, city lookup, unit tests | The worked example and edge cases pass |
 | 3. Live RUM | RUM adapter, coverage, application scores | Planted RUM cases are found |
-| 4. Live logs | Log adapter, pipeline template, failed logins | A case can join a RUM session and a login log |
+| 4. Live logs | Data setup screen, log adapter, failed logins | A case can join a RUM session and a login log |
 | 5. Operations | Schedule, case review, settings, alerts | Analysts can work through a day of cases |
 | 6. More signals | The release 2 and 3 use cases | Each has its own limits and tests |
+
+## Future releases
+
+**GeoIP lookup for logs.** Dynatrace has a [GeoIP lookup processor](https://docs.dynatrace.com/docs/platform/openpipeline/concepts/processing-stage) for OpenPipeline that adds a city, country, coordinates and accuracy radius to records that hold an IP address. It is in Early Access, so this plan does not depend on it. Once it is generally available:
+
+- Logs that hold only an IP address can open travel cases.
+- Data setup can offer a ready-made location query, so many sources would need only the first field.
+- The record's own accuracy radius can replace the fixed 50 km.
+
+Until then, a log source needs a location in its records, or in another table that the location query can reach.
+
+**More signals.** The release 2 and 3 rows under [Use cases](#use-cases).
 
 ## Open questions
 
 1. Which applications already send a user identifier, and does it match the one in the logs?
-2. Do the login logs contain the original client address, or the load balancer's?
-3. Can the environment join the GeoIP processor's Early Access? If not, do we ship a GeoIP lookup of our own?
+2. Do the login logs already hold a city, country or coordinates? If they hold only an IP address, is there a table that maps it to a place?
+3. Who may upload the city lookup and edit log queries?
 4. How many events and log records a day must a run process?
 5. Who reviews cases, and where should alerts go?
 6. Are the staff use cases in scope for the first live release?
 
 ## Mockups
 
-The images come from [`docs/mockups/src`](docs/mockups/src). To change and rebuild them you need Node.js, Playwright and ffmpeg:
+The images come from [`docs/mockups/src`](docs/mockups/src). The DQL tab and Data setup images show the files in [`docs/queries`](docs/queries). To change and rebuild them you need Node.js, Playwright and ffmpeg:
 
 ```bash
 cd docs/mockups/src

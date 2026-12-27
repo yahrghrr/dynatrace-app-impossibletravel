@@ -1,0 +1,11 @@
+// Example for the "Location" field: the same JSON logs carry a geo object
+fetch logs
+| filter contains(content, "\"action\":\"login\"")
+| parse content, "JSON:event"
+| filter isNotNull(event[geo][country])
+| fields join_key = event[request_id],
+    country = event[geo][country],
+    region = event[geo][region],
+    city = event[geo][city],
+    latitude = event[geo][lat],
+    longitude = event[geo][lon]
