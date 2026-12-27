@@ -13,6 +13,18 @@ export interface SavedSettings {
   detectionObject?: { objectId: string; version: string };
 }
 
+/** App settings keep a login page as one line of text, such as "Web shop => /app/login". */
+type Stored = Omit<Settings, 'loginPages'> & { loginPages: string[] };
+const ARROW = ' => ';
+export function fromStored(value: Partial<Stored> = {}): Settings {
+  const pages = (value.loginPages ?? []).flatMap((line) => {
+    const at = line.lastIndexOf(ARROW);
+    return at > 0 ? [{ application: line.slice(0, at), address: line.slice(at + ARROW.length) }] : [];
+  });
+  return { ...DEFAULT_SETTINGS, ...value, loginPages: pages };
+}
+export const toStored = (s: Settings): Stored => ({ ...s, loginPages: s.loginPages.map((p) => `${p.application}${ARROW}${p.address}`) });
+
 export async function loadSettings(): Promise<SavedSettings> {
   const [sources, detection] = await Promise.all(
     [LOG_SOURCE, DETECTION].map((schemaId) =>
@@ -21,7 +33,7 @@ export async function loadSettings(): Promise<SavedSettings> {
   const saved = detection.items[0];
   return {
     sources: sources.items.map((o) => ({ ...(o.value as unknown as LogSource), objectId: o.objectId, version: o.version })),
-    detection: { ...DEFAULT_SETTINGS, ...(saved?.value as Partial<Settings> | undefined) },
+    detection: fromStored(saved?.value),
     detectionObject: saved && { objectId: saved.objectId, version: saved.version },
   };
 }
@@ -38,8 +50,8 @@ export async function deleteSource({ objectId, version }: LogSource): Promise<vo
 
 export async function saveDetection(value: Settings, object?: { objectId: string; version: string }): Promise<void> {
   if (object)
-    await appSettingsObjectsClient.putAppSettingsObjectByObjectId({ objectId: object.objectId, optimisticLockingVersion: object.version, body: { value: { ...value } } });
-  else await appSettingsObjectsClient.postAppSettingsObject({ body: { schemaId: DETECTION, value: { ...value } } });
+    await appSettingsObjectsClient.putAppSettingsObjectByObjectId({ objectId: object.objectId, optimisticLockingVersion: object.version, body: { value: { ...toStored(value) } } });
+  else await appSettingsObjectsClient.postAppSettingsObject({ body: { schemaId: DETECTION, value: { ...toStored(value) } } });
 }
 
 export type Review = 'open' | 'expected' | 'confirmed';

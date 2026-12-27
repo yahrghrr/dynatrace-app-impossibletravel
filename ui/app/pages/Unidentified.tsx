@@ -39,7 +39,7 @@ export const Unidentified = () => {
               </tbody>
             </table>
             <h2>To move sessions out of this section</h2>
-            <p className="muted">After login, call <code>dynatrace.identifyUser(id)</code> on web, or its mobile equivalent. You can also fill <code>user.identifier</code> with an OpenPipeline rule. Use a stable internal ID if you can. Existing sessions stay here.</p>
+            <p className="muted">After login, call <code>dynatrace.identifyUser(id)</code> on web, or its mobile equivalent. You can also fill <code>user.identifier</code> with an OpenPipeline rule. Use a stable internal ID if you can. Existing sessions stay here. A session whose ID you may not see is listed here too, and a warning at the top of the page then names the permission.</p>
           </section>
         </div>
         <Widget title="Share without a user ID" queries={['coverage', 'log']} then="the share is worked out per application.">

@@ -4,6 +4,7 @@ import { DQLEditor } from '@dynatrace/strato-components/editors';
 import { NumberInputV2, Switch, TextArea, TextInput, ToggleButtonGroup } from '@dynatrace/strato-components/forms';
 import React, { useState } from 'react';
 import { PageHead } from '../components/parts';
+import { Widget } from '../components/Widget';
 import { plural, stamp } from '../components/format';
 import { countUsersByIp, logRows, type Row } from '../data/adapters';
 import { errorText, runDql } from '../data/grail';
@@ -170,6 +171,41 @@ const LimitsEditor = ({ initial }: { initial: Settings }) => {
   );
 };
 
+const LoginPagesEditor = ({ initial }: { initial: Settings }) => {
+  const { demo, detectionObject, refresh, result } = useStore();
+  const [entered, setEntered] = useState<Record<string, string>>(() => Object.fromEntries(initial.loginPages.map((p) => [p.application, p.address])));
+  const [message, setMessage] = useState<string | null>(null);
+  const seen = result?.loginPages ?? [];
+  // An application without sessions in this time window keeps its entry.
+  const rows = [...seen, ...initial.loginPages.filter((p) => !seen.some((s) => s.application === p.application)).map((p) => ({ application: p.application, found: undefined }))];
+  const save = async () => {
+    try {
+      const loginPages = Object.entries(entered).map(([application, address]) => ({ application, address: address.trim() })).filter((p) => p.address);
+      await saveDetection({ ...initial, loginPages }, detectionObject);
+      setMessage(null);
+      refresh();
+    } catch (e) {
+      setMessage(errorText(e));
+    }
+  };
+  return (
+    <Widget title="Login pages" queries={['login-pages']} then="the most used address of each application is suggested.">
+      <p className="muted">The app counts failed logins in RUM when the login page opens with an error in its address, such as <code>/login?failed</code>, or comes back after itself. Enter the address, or part of it, where no page was found or the wrong one was.</p>
+      {rows.length === 0 && <span className="muted">No RUM application in this time window.</span>}
+      {rows.length > 0 && (
+        <table className="plain"><thead><tr><th>Application</th><th>Found automatically</th><th>Use this page instead</th></tr></thead><tbody>
+          {rows.map((r) => (
+            <tr key={r.application}><td>{r.application}</td><td>{r.found ? <code>{r.found}</code> : <b>Not found</b>}</td>
+              <td><TextInput value={entered[r.application] ?? ''} onChange={(v) => setEntered((old) => ({ ...old, [r.application]: v ?? '' }))} placeholder={r.found ? 'Leave empty to use the page found' : 'Such as /app/login'} aria-label={`Login page of ${r.application}`} /></td></tr>
+          ))}
+        </tbody></table>
+      )}
+      {message && <MessageContainer variant="critical"><MessageContainer.Title>The login pages were not saved</MessageContainer.Title><MessageContainer.Description>{message}</MessageContainer.Description></MessageContainer>}
+      <div><Button disabled={demo || rows.length === 0} onClick={() => void save()}>Save login pages</Button></div>
+    </Widget>
+  );
+};
+
 export const Setup = () => {
   const { sources, settings, demo } = useStore();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -185,6 +221,7 @@ export const Setup = () => {
         Tell the app which logs to read and where to find their location. RUM needs no query here.
       </PageHead>
       <SourceEditor key={`${demo}-${id}-${current?.version}`} initial={current ?? NEW} onDone={() => setChosen(null)} />
+      <LoginPagesEditor key={`pages-${demo}-${JSON.stringify(settings)}`} initial={settings} />
       <LimitsEditor key={`${demo}-${JSON.stringify(settings)}`} initial={settings} />
     </>
   );

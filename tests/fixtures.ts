@@ -45,6 +45,7 @@ export function testRum(now: number): { events: object[]; sessions: object[] } {
         'browser.name': 'Chrome', 'os.name': 'Windows', 'client.isp': 'Test ISP',
         'geo.country.iso_code': geo.country, 'geo.city.name': geo.city, 'geo.region.name': geo.region,
         'geo.location.latitude': geo.lat ?? null, 'geo.location.longitude': geo.lon ?? null, 'device.is_rooted': false, 'browser.is_webdriver': false,
+        'characteristics.classifier': 'page_summary', 'page.url.full': 'https://shop.example.com/app', 'page.url.path': '/app', 'page.url.query': null, 'page.source.url.path': null, 'performance.type': 'navigate',
         'characteristics.has_user_identifier': open, 'user.identifier': open ? user : null, ...over,
       });
     // Dynatrace writes the session record only after the session has ended
@@ -63,6 +64,19 @@ export function testRum(now: number): { events: object[]; sessions: object[] } {
   // One user on two devices, in sessions that are still open
   visit('s7', 'd7', 'rum.four', 0.3, { country: 'JP', city: 'Osaka' }, {}, true);
   visit('s8', 'd8', 'rum.four', 0.15, { country: 'PT', city: 'Lisbon' }, { 'browser.name': 'Safari' }, true);
+  // Six failed logins by one user who gets in afterwards, five on a device where nobody does, and a plain visit to the login page
+  const load = (session: string, instance: string, page: string, minutesAgo: number, over: object = {}) => events.push({
+    ...events[0], start_time: new Date(now - minutesAgo * 60_000).toISOString(), end_time: new Date(now - minutesAgo * 60_000 + 300).toISOString(),
+    'dt.rum.session.id': session, 'dt.rum.instance.id': instance, 'geo.city.name': session === 's7' ? 'Osaka' : 'Madrid', 'geo.country.iso_code': session === 's7' ? 'JP' : 'ES',
+    'characteristics.classifier': 'navigation', 'page.url.full': `https://shop.example.com/app/${page}`, 'page.url.path': `/app/${page.split('?')[0]}`, 'page.url.query': page.split('?')[1] ?? null, ...over,
+  });
+  for (let n = 0; n < 6; n++) load('s7', 'd7', 'login?failed', 16 - n / 10);
+  for (let n = 0; n < 5; n++) load('s9', 'd9', 'login?error', 30 - n / 10);
+  load('s9', 'd9', 'login', 31);
+  load('s9', 'd9', 'login', 30.8, { 'page.source.url.path': '/app/login', 'performance.type': 'reload' });
+  // An application whose login page has an unusual name and no error in its address
+  const own = { 'frontend.name': 'Test Portal', 'page.source.url.path': '/app/entrance' };
+  for (let n = 0; n < 5; n++) load('s10', 'd10', 'entrance', 40 - n / 10, own);
   return { events, sessions };
 }
 

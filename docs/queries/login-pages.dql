@@ -1,0 +1,7 @@
+// Pages whose address looks like a login page, per application
+fetch user.events
+| filter dt.rum.user_type == "real_user" and characteristics.classifier == "navigation"
+| filter contains(page.url.path, "login", caseSensitive: false) or contains(page.url.path, "logon", caseSensitive: false) or contains(page.url.path, "/log-in", caseSensitive: false) or contains(page.url.path, "/signin", caseSensitive: false) or contains(page.url.path, "/sign-in", caseSensitive: false) or contains(page.url.path, "/sign_in", caseSensitive: false)
+| summarize loads = count(), by: { frontend.name, page.url.path }
+| sort loads desc
+| limit 500

@@ -38,7 +38,7 @@ Behind a proxy, Node.js needs `NODE_USE_ENV_PROXY=1` for the tests that reach an
 |---|---|---|
 | **User ID in RUM (required)** | After login, call `identifyUser` on web or its mobile equivalent, or fill `user.identifier` with an [OpenPipeline rule](https://docs.dynatrace.com/docs/observe/digital-experience/rum/concepts/data-model) | Sessions go to a separate [Unidentified](#sessions-without-a-user-id) section and are left out of application risk |
 | Persistent RUM cookies on web (recommended) | Turn on [cookies for user tracking](https://docs.dynatrace.com/docs/observe/digital-experience/new-rum-experience/web-frontends/additional-configuration/data-privacy-web), if your privacy rules allow it. It is off by default | A browser gets a new device ID when it restarts, so the device rule finds much less |
-| Log sources (optional) | Two queries per source | No failed logins, and activity outside your frontends is missed |
+| Log sources (optional) | Two queries per source | Activity outside your frontends is missed, and so are failed logins that RUM cannot see |
 
 ## Use cases
 
@@ -47,7 +47,7 @@ Impossible travel is the main detection. The other signals use the same data, an
 | Use case | Question it answers | RUM | Logs | Status |
 |---|---|:-:|:-:|:-:|
 | **Impossible travel** | Was one account active in two places that do not fit one traveller? | ✓ | ✓ | Built |
-| Repeated failed logins | Is someone guessing passwords for a user, or from one address? | | ✓ | Built |
+| Repeated failed logins | Is someone guessing passwords for a user, from one address or on one device? | ✓ | ✓ | Built |
 | Too many places in a day | Did an account appear in more cities or countries than is normal? | ✓ | ✓ | Built |
 | Backend activity without a frontend | Are there API calls with no matching RUM session, as a script would make? | ✓ | ✓ | Built, needs RUM |
 | Outdated app version | How many users run a version below the minimum you support? | ✓ | | Planned |
@@ -95,7 +95,7 @@ Actions to take, ordered by risk. Each one follows from a finding in the data. S
 
 Where an admin enters the queries for each log source, the limits, known VPN exits and accounts to leave out. See [Log sources](#log-sources).
 
-![Two DQL editors for log records and location, with the limits below](docs/images/setup.png)
+![Two DQL editors for log records and location, with the login pages and limits below](docs/images/setup.png)
 
 ### Technical design
 
@@ -163,7 +163,7 @@ The empty rows declare the optional columns. Without them, DQL rejects a query t
 
 | Purpose | RUM field | Log column |
 |---|---|---|
-| User | `user.identifier` (on the session) | `user` |
+| User | `user.identifier` (on the session, or on events of an open session) | `user` |
 | Session or record | `dt.rum.session.id` | `join_key` |
 | Device | `dt.rum.instance.id`, `device.model.identifier`, `os.name`, `browser.name` | None |
 | Time | `start_time`, `end_time` | `time` |
@@ -175,6 +175,21 @@ The empty rows declare the optional columns. Without them, DQL rejects a query t
 | Tampering | `device.is_rooted`, `browser.is_webdriver` | None |
 
 `client.isp` and `browser.is_webdriver` are marked experimental in Dynatrace, so the app reads fields through one mapping layer.
+
+### Failed logins in RUM
+
+RUM has no event for a failed login, so the app watches the login page. It counts a failed login when that page:
+
+- opens with an error in its address, such as `/login?failed` or `/signin?error=1`, or
+- comes back after itself, as it does when a rejected form returns to the same page.
+
+A plain reload, or a visit from another page, does not count.
+
+**Login pages** in Data setup shows the page found for each application, which is the most used address that looks like a login page. Enter another one where none was found or the wrong one was.
+
+- The attempts belong to the user who logs in later in the same session. If nobody does, they are counted per device, because RUM does not know which name was tried.
+- An application that shows the error without loading the page again needs a login log instead.
+- If RUM and a log report failures for the same user, the app uses the larger count, not the sum.
 
 ### Internal model
 
@@ -191,6 +206,8 @@ The app shows the same text in its DQL tabs, and a test keeps these files equal 
 | [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session, client and place, with the user |
 | [`coverage.dql`](docs/queries/coverage.dql) | Identified users, usable sessions and sessions without a user ID, per application |
 | [`people-by-place.dql`](docs/queries/people-by-place.dql) | Sessions per city, for the dots on the globe |
+| [`login-pages.dql`](docs/queries/login-pages.dql) | Addresses that look like a login page, per application |
+| [`rum-failed-logins.dql`](docs/queries/rum-failed-logins.dql) | Failed logins seen on the login page, with the user or device |
 | [`rum-history.dql`](docs/queries/rum-history.dql) | Places, providers and devices of each user in the 30 days before the window |
 | [`example-log-records.dql`](docs/queries/example-log-records.dql) | Example for the first log field |
 | [`example-log-location.dql`](docs/queries/example-log-location.dql) | Example for the second log field |
@@ -396,7 +413,7 @@ The app does not block logins. That remains the job of the identity provider.
 The app processes personal data: identities, IP addresses and locations. Agree the purpose, retention and access with your privacy team before a pilot, especially for the staff use cases.
 
 - **Identities are not stored in app state.** Every user of an app can read its state, so stored names would bypass Grail permissions. Only a hashed case ID and its verdict are kept.
-- **Viewers without access to sensitive fields** get no user from Grail, so for them RUM sessions land in Unidentified.
+- **Viewers without access to sensitive fields** get no user from Grail, so for them RUM sessions land in Unidentified. A warning in the app says so and names the missing permission.
 - **Logs are masked at ingest.** Drop passwords, tokens, full account numbers and unneeded payloads in OpenPipeline.
 - **Log queries are entered by admins only.** Grant `app-settings:objects:write` to admins only. The queries run with the viewer's permissions, so they cannot reveal logs that person could not read. Everyone who can open the app can read the query text.
 - **A case is a reason to look**, and never proof about a person.
@@ -409,7 +426,7 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 | `storage:fieldsets:read` for `builtin-sensitive-user-events-and-sessions` | User identifiers, IP addresses and coordinates, which are [hidden by default](https://docs.dynatrace.com/docs/observe/digital-experience/rum/permissions) |
 | `state:app-states:read`, `state:app-states:write`, `state:app-states:delete` | Verdicts on cases |
 | `storage:files:read` | Lookup tables that a location query may use |
-| `app-settings:objects:read` | Log queries, limits and known exits |
+| `app-settings:objects:read` | Log queries, login pages, limits and known exits |
 | `app-settings:objects:write`, admins only | Changing them |
 
 ### Setup checklist for live mode

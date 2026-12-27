@@ -53,6 +53,28 @@ export function rumSightings(rows: Row[], places: PlaceIndex): Sighting[] {
   return out;
 }
 
+/** Every application in RUM, with its most used page that looks like a login page. */
+export function loginPages(coverage: Row[], pages: Row[]): { application: string; found?: string }[] {
+  return coverage.map((c) => ({
+    application: text(c['frontend.name']) ?? 'Unnamed frontend',
+    found: text(pages.find((p) => p['frontend.name'] === c['frontend.name'])?.['page.url.path']),
+  }));
+}
+
+export function rumFailures(rows: Row[]): Activity[] {
+  const out: Activity[] = [];
+  for (const r of rows) {
+    const at = time(r.start_time);
+    if (at === undefined) continue;
+    const client = [text(r['browser.name']) ?? 'Unknown browser', text(r['geo.city.name']) ?? text(r['geo.country.iso_code'])].filter(Boolean).join(' in ');
+    out.push({
+      userKey: userKey(r['user.identifier']), from: 'rum', time: at, kind: 'failed-login', application: text(r['frontend.name']),
+      instanceId: text(r['dt.rum.instance.id']) ?? text(r['dt.rum.session.id']), client,
+    });
+  }
+  return out;
+}
+
 const FAILED = /fail|den(y|ied)|invalid|error|reject|unauthori[sz]ed|locked|^false$|^(4|5)\d\d$/i;
 
 export interface LogRows {
@@ -75,10 +97,10 @@ export function logRows(rows: Row[], source: Pick<LogSource, 'name' | 'kind' | '
     const application = text(r.app) ?? source.name;
     if (FAILED.test(text(r.result) ?? '')) {
       // A failed login is not proof that the user was there, so it is evidence and never a sighting.
-      if (source.kind === 'login') out.activity.push({ userKey: user, time: at, kind: 'failed-login', ip, application });
+      if (source.kind === 'login') out.activity.push({ userKey: user, time: at, from: 'log', kind: 'failed-login', ip, application });
       continue;
     }
-    if (source.kind === 'transaction') out.activity.push({ userKey: user, time: at, kind: 'sensitive', ip, application });
+    if (source.kind === 'transaction') out.activity.push({ userKey: user, time: at, from: 'log', kind: 'sensitive', ip, application });
     const country = countryCode(text(r.country));
     if (!country) continue;
     const place = { country, region: text(r.region), city: text(r.city) };
@@ -121,6 +143,7 @@ export function rumCoverage(rows: Row[]): AppCoverage[] {
     usable: num(r.usable) ?? 0,
     identifiedUsers: num(r.identified_users) ?? 0,
     withoutUser: num(r.without_user_id) ?? 0,
+    hiddenUser: num(r.hidden_user_id) ?? 0,
   }));
 }
 

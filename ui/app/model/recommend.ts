@@ -11,7 +11,7 @@ export interface Recommendation {
   text: string;
   where: string;
   effect: string;
-  queries: ('coverage' | 'rum-sightings' | 'log')[];
+  queries: ('coverage' | 'rum-sightings' | 'rum-failed-logins' | 'log')[];
 }
 
 const ORDER: Band[] = ['critical', 'high', 'medium', 'low'];
@@ -32,9 +32,14 @@ export function recommend(result: AppResult, open: TravelCase[], settings: Setti
     out.push({ id: 'session', band: 'high', type: 'Prevent', title: 'End a session when its browser changes', text: 'One session or device ID appeared in a different browser or system, as it would with a copied cookie.', where: some(copied.map((c) => c.to.application)), effect: cases(copied.length), queries: ['rum-sightings'] });
   if (travel.length)
     out.push({ id: 'mfa', band: 'high', type: 'Prevent', title: 'Ask for a second factor on impossible travel', text: `A sign-in that implies more than ${settings.maxSpeedKmh} km/h should not pass on a password alone.`, where: some(travel.map((c) => c.to.application)), effect: cases(travel.length), queries: ['rum-sightings', 'log'] });
-  const attackers = failedLogins(result.activity, settings.failedLoginLimit).filter((f) => f.kind === 'address');
+  const failures = failedLogins(result.activity, settings.failedLoginLimit);
+  const attackers = failures.filter((f) => f.kind === 'address');
+  const guessed = failures.filter((f) => f.kind !== 'address');
   if (attackers.length)
     out.push({ id: 'guessing', band: 'high', type: 'Respond', title: 'Slow down or block addresses with many failed logins', text: `The busiest one, ${attackers[0].subject}, failed ${attackers[0].count} times. Check that it is not your own proxy first.`, where: some(attackers.map((a) => a.subject)), effect: `${attackers.reduce((n, a) => n + a.count, 0)} failed logins`, queries: ['log'] });
+
+  if (guessed.length)
+    out.push({ id: 'guessed', band: 'medium', type: 'Respond', title: 'Check accounts and devices with many failed logins', text: `The busiest one, ${guessed[0].subject}, failed ${guessed[0].count} times. Ask the user whether it was them.`, where: some(guessed.map((g) => g.subject)), effect: `${guessed.reduce((n, g) => n + g.count, 0)} failed logins`, queries: ['rum-failed-logins', 'log'] });
 
   for (const a of result.applications.filter((x) => x.sessions > 0 && x.coverage < 60)) {
     const share = Math.round((100 * a.withoutUser) / a.sessions);
@@ -45,7 +50,7 @@ export function recommend(result: AppResult, open: TravelCase[], settings: Setti
   if (!rum?.records)
     out.push({ id: 'rum', band: 'medium', type: 'Improve data', title: 'Turn on Real User Monitoring with user identification', text: 'No RUM session arrived, so session jumps and device jumps cannot be found.', where: 'All applications', effect: '2 of 3 rules', queries: ['coverage'] });
   if (!result.health.some((h) => h.kind === 'login'))
-    out.push({ id: 'login', band: 'medium', type: 'Improve data', title: 'Connect a login log', text: 'Without one, failed logins and activity outside your frontends are missed, and RUM cases can lag by hours.', where: 'Data setup', effect: 'Faster cases', queries: ['rum-sightings'] });
+    out.push({ id: 'login', band: 'medium', type: 'Improve data', title: 'Connect a login log', text: 'Without one, activity outside your frontends is missed, and so are failed logins that RUM cannot see.', where: 'Data setup', effect: 'Wider view', queries: ['rum-sightings'] });
   if (!result.health.some((h) => h.kind === 'transaction'))
     out.push({ id: 'transaction', band: 'low', type: 'Improve data', title: 'Connect a transaction log', text: 'It shows what an account did after a suspicious sign-in, and raises those cases.', where: 'Data setup', effect: 'Better ranking', queries: ['rum-sightings'] });
   if (vpn.length >= 2)

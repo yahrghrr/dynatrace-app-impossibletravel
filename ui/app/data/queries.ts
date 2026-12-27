@@ -1,4 +1,6 @@
 // The queries behind every widget. docs/queries holds the same text, and a test keeps them equal.
+import type { LoginPage } from '../model/types';
+
 export interface LogSource {
   /** Settings object ID. Missing until it is saved. */
   objectId?: string;
@@ -64,15 +66,49 @@ export const COVERAGE = `// Identified users per application, and the share of s
 fetch user.events
 | filter dt.rum.user_type == "real_user"
 | summarize located = countIf(isNotNull(geo.city.name) or isNotNull(geo.location.latitude)),
+    flagged = countIf(characteristics.has_user_identifier == true),
     by: { frontend.name, dt.rum.session.id }
 ${users()}
 | summarize {
     sessions = count(),
     usable = countIf(located > 0 and isNotNull(session.user.identifier)),
     without_user_id = countIf(isNull(session.user.identifier)),
+    hidden_user_id = countIf(flagged > 0 and isNull(session.user.identifier)),
     identified_users = countDistinct(session.user.identifier)
   }, by: { frontend.name }
 | sort sessions desc`;
+
+const quote = (text: string) => `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+const anyOf = (field: string, words: string[]) => words.map((w) => `contains(${field}, ${quote(w)}, caseSensitive: false)`).join(' or ');
+const LOOKS_LIKE_LOGIN = anyOf('page.url.path', ['login', 'logon', '/log-in', '/signin', '/sign-in', '/sign_in']);
+
+/** The page that each application most likely uses for logins, for people to confirm in Data setup. */
+export const LOGIN_PAGES = `// Pages whose address looks like a login page, per application
+fetch user.events
+| filter dt.rum.user_type == "real_user" and characteristics.classifier == "navigation"
+| filter ${LOOKS_LIKE_LOGIN}
+| summarize loads = count(), by: { frontend.name, page.url.path }
+| sort loads desc
+| limit 500`;
+
+/** An address that an admin entered for an application replaces the automatic choice for it. */
+export const rumFailedLogins = (pages: LoginPage[]): string => {
+  const entered = pages.map((p) => `(frontend.name == ${quote(p.application)} and contains(page.url.full, ${quote(p.address)}, caseSensitive: false))`);
+  const others = pages.length ? `(not in(frontend.name, { ${pages.map((p) => quote(p.application)).join(', ')} }) and (${LOOKS_LIKE_LOGIN}))` : LOOKS_LIKE_LOGIN;
+  return `// Failed logins: the login page opened with an error in its address, or came back after itself
+fetch user.events
+| filter dt.rum.user_type == "real_user" and characteristics.classifier == "navigation"
+| filter ${[...entered, others].join('\n    or ')}
+| filter ${anyOf('page.url.query', ['fail', 'error', 'invalid', 'denied', 'incorrect'])}
+    or (page.source.url.path == page.url.path and performance.type == "navigate")
+| fields start_time, dt.rum.session.id, dt.rum.instance.id, frontend.name, browser.name,
+    geo.city.name, geo.country.iso_code
+${users()}
+| fieldsAdd user.identifier = session.user.identifier
+| fieldsRemove session.user.identifier, session.dt.rum.session.id
+| sort start_time desc
+| limit ${RECORD_LIMIT}`;
+};
 
 export const PEOPLE = `// Dots on the globe: sessions per place
 fetch user.events
@@ -152,6 +188,8 @@ export const DOC_QUERIES: Record<string, string> = {
   'rum-sightings': RUM_SIGHTINGS,
   coverage: COVERAGE,
   'people-by-place': PEOPLE,
+  'login-pages': LOGIN_PAGES,
+  'rum-failed-logins': rumFailedLogins([]),
   'rum-history': rumHistory('<30 days before the window>', '<start of the window>'),
   'example-log-records': EXAMPLE_RECORDS,
   'example-log-location': EXAMPLE_LOCATION,

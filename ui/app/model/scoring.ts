@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: Settings = {
   excludedUsers: [],
   maxPlacesPerDay: 3,
   failedLoginLimit: 5,
+  loginPages: [],
 };
 
 export const EVIDENCE = {

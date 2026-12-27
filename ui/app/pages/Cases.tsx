@@ -105,14 +105,14 @@ export const Cases = () => {
             <div>Fastest realistic trip<b>{(c.minDistanceKm / settings.maxSpeedKmh).toFixed(1)} h</b></div>
           </div>
         </Widget>
-        <Widget title="Evidence" queries={['rum-sightings', 'log', 'rum-history']} then="records of one stay are merged, and the two stays are shown side by side."><Evidence c={c} /></Widget>
+        <Widget title="Evidence" queries={['rum-sightings', 'log', 'rum-history', 'rum-failed-logins']} then="records of one stay are merged, and the two stays are shown side by side."><Evidence c={c} /></Widget>
         </div>
         <div className="stack">
-          <Widget title="Risk" queries={['rum-sightings', 'log', 'rum-history']} then="speed points and evidence are added up, and kept between 0 and 100.">
+          <Widget title="Risk" queries={['rum-sightings', 'log', 'rum-history', 'rum-failed-logins']} then="speed points and evidence are added up, and kept between 0 and 100.">
             <div className="row" style={{ gap: 24 }}><div className="big" style={{ fontSize: 52 }}>{c.risk}</div><div><BandBadge band={c.band} /><div className="muted">Confidence {c.confidence}%: how far to trust the location and identity data</div></div></div>
             <Verdict c={c} />
           </Widget>
-          <Widget title="Why this score" queries={['rum-sightings', 'log', 'rum-history', 'log-history']} then="each line is one weight from the Technical design page.">
+          <Widget title="Why this score" queries={['rum-sightings', 'log', 'rum-history', 'rum-failed-logins', 'log-history']} then="each line is one weight from the Technical design page.">
             <div>
               {c.parts.map((p) => (
                 <div key={p.id} className="score"><span>{p.label}</span><Bar value={(Math.abs(p.points) / 60) * 100} color={p.points < 0 ? '#0aac23' : undefined} label={p.label} /><b className="num">{p.points > 0 ? '+' : '−'}{Math.abs(p.points)}</b></div>
