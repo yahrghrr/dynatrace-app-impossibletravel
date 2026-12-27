@@ -3,7 +3,5 @@ fetch user.events
 | filter dt.rum.user_type == "real_user" and isNotNull(geo.city.name)
 | summarize sessions = countDistinct(dt.rum.session.id),
     by: { geo.city.name, geo.region.name, geo.country.iso_code }
-| fieldsAdd key = lower(concat(geo.country.iso_code, "|", coalesce(geo.region.name, ""), "|", geo.city.name))
-| lookup [ load "/lookups/impossible_travel/places" ],
-    sourceField: key, lookupField: key, fields: { latitude, longitude }
 | sort sessions desc
+| limit 2000

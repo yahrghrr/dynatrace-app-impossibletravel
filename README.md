@@ -1,12 +1,34 @@
 # Impossible Travel for Dynatrace
 
-A planned Dynatrace app that finds accounts used from two places too far apart for one person to travel between in the time available. It combines Real User Monitoring (RUM) with login and transaction logs, scores each case and each application, and shows how it reached every score.
+A Dynatrace app that finds accounts used from two places too far apart for one person to travel between in the time available. It combines Real User Monitoring (RUM) with login and transaction logs, scores each case and each application, and shows how it reached every score.
 
-> **Status: plan.** There is no app code yet. The pictures are mockups with invented data, and the queries have not been run against an environment.
+> **Status: first version.** Demo mode, live RUM, live logs and case verdicts work when someone opens the app. Scheduled runs and alerts are not built yet. The app's queries were run on a real environment over invented rows, which found every planted trip and no others. That environment had no RUM data, so real RUM sessions are still untested. The pictures show demo mode, with invented data.
 
-![A rotating globe with user locations and suspicious trips drawn as arcs](docs/images/globe.gif)
+![A globe with user locations and suspicious trips drawn as arcs, next to application risk and a list of cases](docs/images/overview.png)
 
-**Contents:** [Requirements](#requirements) · [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [DQL tabs](#dql-tabs) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Future releases](#future-releases) · [Open questions](#open-questions)
+**Contents:** [Install](#install) · [Requirements](#requirements) · [Use cases](#use-cases) · [Screens](#screens) · [Data types](#data-types) · [Detection](#detection) · [Scoring](#scoring) · [DQL tabs](#dql-tabs) · [Architecture](#architecture) · [Privacy and permissions](#privacy-and-permissions) · [Demo mode](#demo-mode) · [Build plan](#build-plan) · [Future releases](#future-releases) · [Open questions](#open-questions)
+
+## Install
+
+You need Node.js 20.19 or newer (the App Toolkit recommends 26) and permission to install apps in a Dynatrace environment.
+
+```bash
+npm install
+export DT_APP_ENVIRONMENT_URL=https://<environment-id>.apps.dynatrace.com
+npm start            # local preview with live reload
+npm run deploy       # installs or updates the app
+```
+
+Raise `version` in `app.config.json` before each deploy, because an environment refuses a changed app with an old version. The app opens in demo mode. Turn that off to use your own data, then follow the [setup checklist](#setup-checklist-for-live-mode).
+
+| Command | What it does |
+|---|---|
+| `npm test` | Unit tests. With `DT_APP_ENVIRONMENT_URL` and `DT_APP_PLATFORM_TOKEN` set, it also runs the app's queries on that environment over inline rows. It writes nothing there |
+| `npm run lint`, `npm run typecheck` | Code checks |
+| `npm run docs:queries` | Updates [`docs/queries`](docs/queries) from the code |
+| `npm run build:places` | Rebuilds the city list from GeoNames |
+
+Behind a proxy, Node.js needs `NODE_USE_ENV_PROXY=1` for the tests that reach an environment.
 
 ## Requirements
 
@@ -16,25 +38,24 @@ A planned Dynatrace app that finds accounts used from two places too far apart f
 |---|---|---|
 | **User ID in RUM (required)** | After login, call `identifyUser` on web or its mobile equivalent, or fill `user.identifier` with an [OpenPipeline rule](https://docs.dynatrace.com/docs/observe/digital-experience/rum/concepts/data-model) | Sessions go to a separate [Unidentified](#sessions-without-a-user-id) section and are left out of application risk |
 | Persistent RUM cookies on web (recommended) | Turn on [cookies for user tracking](https://docs.dynatrace.com/docs/observe/digital-experience/new-rum-experience/web-frontends/additional-configuration/data-privacy-web), if your privacy rules allow it. It is off by default | A browser gets a new device ID when it restarts, so the device rule finds much less |
-| City lookup (required for web) | An admin uploads it once | Web sessions have no point on the globe |
 | Log sources (optional) | Two queries per source | No failed logins, and activity outside your frontends is missed |
 
 ## Use cases
 
 Impossible travel is the main detection. The other signals use the same data, and some of them add evidence to a travel case.
 
-| Use case | Question it answers | RUM | Logs | Release |
+| Use case | Question it answers | RUM | Logs | Status |
 |---|---|:-:|:-:|:-:|
-| **Impossible travel** | Was one account active in two places that do not fit one traveller? | ✓ | ✓ | 1 |
-| Repeated failed logins | Is someone guessing passwords for a user, or from one address? | | ✓ | 1, as evidence |
-| Too many places in a day | Did an account appear in more cities or countries than is normal? | ✓ | ✓ | 2 |
-| Backend activity without a frontend | Are there API calls with no matching RUM session, as a script would make? | ✓ | ✓ | 2 |
-| Outdated app version | How many users run a version below the minimum you support? | ✓ | | 2 |
-| Unusual transactions | Are there repeated transfers to one recipient, or to one on a watch list? | | ✓ | 3 |
-| Staff activity out of hours | Did a staff account act outside its site's working hours? | ✓ | ✓ | 3 |
-| Staff away from assigned site | Does the session location differ from the site the person works at? | ✓ | ✓ | 3 |
+| **Impossible travel** | Was one account active in two places that do not fit one traveller? | ✓ | ✓ | Built |
+| Repeated failed logins | Is someone guessing passwords for a user, or from one address? | | ✓ | Built |
+| Too many places in a day | Did an account appear in more cities or countries than is normal? | ✓ | ✓ | Built |
+| Backend activity without a frontend | Are there API calls with no matching RUM session, as a script would make? | ✓ | ✓ | Built, needs RUM |
+| Outdated app version | How many users run a version below the minimum you support? | ✓ | | Planned |
+| Unusual transactions | Are there repeated transfers to one recipient, or to one on a watch list? | | ✓ | Planned |
+| Staff activity out of hours | Did a staff account act outside its site's working hours? | ✓ | ✓ | Planned |
+| Staff away from assigned site | Does the session location differ from the site the person works at? | ✓ | ✓ | Planned |
 
-All limits are settings. Staff rules need a site list with each site's time zone, opening hours and exceptions such as weekend opening. They use the site's local time, and they must ignore scheduled batch jobs.
+Staff rules need a site list with each site's time zone, opening hours and exceptions such as weekend opening. They use the site's local time, and they must ignore scheduled batch jobs.
 
 ## Screens
 
@@ -42,9 +63,9 @@ All limits are settings. Staff rules need a site list with each site's time zone
 
 Every widget that shows data has a **View** and a **DQL** tab, described under [DQL tabs](#dql-tabs).
 
-The globe turns slowly and shows where users are. Arcs are open cases, coloured by risk. Selecting an arc or a table row stops the globe and turns it to that trip.
+The globe turns slowly and shows where users are, unless the browser asks for reduced motion. Arcs are open cases, coloured by risk. Selecting an arc or a table row stops the globe and turns it to that trip.
 
-![Overview with key figures, the globe, application risk and a list of cases](docs/images/overview.png)
+The picture at the top of this page shows it.
 
 ### Case
 
@@ -60,21 +81,21 @@ Sessions without a user ID, kept apart from the main results, with any device or
 
 ### Signals
 
-The supporting use cases and the health of the data sources behind them.
+The supporting use cases and the health of the data sources behind them. Planned signals are listed, without numbers.
 
-![Eight risk signals and three data sources](docs/images/signals.png)
+![Four measured signals, two data sources and four planned signals](docs/images/signals.png)
 
 ### Recommendations
 
-Actions to take, ordered by risk. Some respond to a case, and others close a gap in the data.
+Actions to take, ordered by risk. Each one follows from a finding in the data. Some respond to a case, and others close a gap in the data.
 
-![Six recommendations and the share of usable sessions per application](docs/images/recommendations.png)
+![Recommendations and the share of usable sessions per application](docs/images/recommendations.png)
 
 ### Data setup
 
-Where an admin enters the queries for each log source. See [Log sources](#log-sources).
+Where an admin enters the queries for each log source, the limits, known VPN exits and accounts to leave out. See [Log sources](#log-sources).
 
-![Two DQL editors for log records and location, with a test result and preview](docs/images/setup.png)
+![Two DQL editors for log records and location, with the limits below](docs/images/setup.png)
 
 ### Technical design
 
@@ -93,20 +114,16 @@ The method, weights and data fields inside the app, so that a reviewer can check
 | `user.sessions` | The user behind each session | Country only | None beyond RUM |
 | `logs`: logins | Sightings, failed logins | Whatever the log holds: coordinates, or a city and country | Log ingest and two queries in the app |
 | `logs`: transactions | Sensitive actions, sightings | As for logins | Log ingest and two queries in the app. Keep payloads out unless they are needed |
-| Lookup table of places | Turning a city name into a point | City centre | The app uploads it once |
+| City list, inside the app | Turning a city name into a point | City centre | None |
 
-### City lookup
+### City list
 
-The [field reference](https://docs.dynatrace.com/docs/semantic-dictionary/model/rum/user-events) lists latitude and longitude for mobile only, so web RUM gives a city, region and country by name. A [Grail lookup table](https://docs.dynatrace.com/docs/platform/grail/lookup-data) turns those names into a point:
+The [field reference](https://docs.dynatrace.com/docs/semantic-dictionary/model/rum/user-events) lists latitude and longitude for mobile only, so web RUM gives a city, region and country by name. The app turns those names into a point by itself, with nothing to upload:
 
-- The table is `/lookups/impossible_travel/places`, with the columns `key`, `latitude` and `longitude`. An admin uploads it from the app during setup, and DQL joins it to RUM or log rows.
-- It holds two kinds of key: `country|region|city`, and `country||city` for cities whose name is unique in their country. The first match wins.
-- If a city name is ambiguous and its region does not match, the sighting gets **no point**. A guess could place a user in the wrong city and invent a trip.
-- Lookup tables need a Dynatrace Platform Subscription, and reading them counts as query use.
-- Unmatched places are listed in the app, so an admin can add them.
-- The data will come from an open city list such as GeoNames, with its attribution. Its region names may not always match Dynatrace's, so the first build phase measures the match rate.
-
-Demo mode uses its own small list and needs no upload.
+- It carries every place above 1,000 people from [GeoNames](https://www.geonames.org/) (112,320 places, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The list is read in the browser, so no user location leaves Dynatrace.
+- It matches country, region and city, and ignores accents and letter case. Common other names, such as Bangalore for Bengaluru, are known too.
+- If a name could mean two places far apart and the region does not settle it, the sighting gets **no point**. A guess could place a user in the wrong city and invent a trip. Without a usable region, a city counts only if it is the only one of that name, ten times larger than the next, or within 50 km of the others.
+- Signals lists the names that could not be placed. How well the names in real RUM data match is still to be measured.
 
 ### Log sources
 
@@ -115,7 +132,7 @@ Log formats differ, so the app does not guess. For each source an admin fills in
 | Field | Must return | May return |
 |---|---|---|
 | **1. Log records** | `time`, `user`, `join_key` | `result`, `app`, `ip` |
-| **2. Location** | `join_key`, `country` as a two-letter code | `region`, `city`, `latitude`, `longitude` |
+| **2. Location** | `join_key`, `country` as a two-letter code or an English name | `region`, `city`, `latitude`, `longitude` |
 
 `join_key` links the two results. It can be a request ID when both come from the same log, or an IP address when the location is held elsewhere, such as in another log or a lookup table.
 
@@ -124,18 +141,23 @@ The app picks the best location each row has:
 | The location query returns | Result |
 |---|---|
 | Latitude and longitude | Used as they are |
-| City and country | Matched in the city lookup |
+| City and country | Matched in the city list |
 | Country only, or no row | Shown as context. The record can still add failed logins or a sensitive action, but opens no case |
 
-Before saving, **Test both queries** checks the columns, shows joined sample rows, and reports how many records have a user, a location and a match in RUM. The app sets the time window and a read limit, so the queries should not set their own. Every run uses the permissions of the person or workflow that runs it.
+**Test both queries** shows joined sample rows, and reports how many records have a user, a country, a point and a match in RUM. It also shows the most users behind one address, which exposes a load balancer. Each query can hold 5,000 characters. The app sets the time window and a read limit, so the queries should not set their own. Every run uses the permissions of the person who has the app open. A record with a failed `result` counts as a failed login and never places the user.
 
 Example queries for logins written as JSON: [log records](docs/queries/example-log-records.dql) and [location](docs/queries/example-log-location.dql). The app combines the two like this:
 
 ```text
 <log records query>
-| lookup [ <location query> ], sourceField: join_key, lookupField: join_key,
-    fields: { country, region, city, latitude, longitude }
+| append [ data record(result = "", app = "", ip = "") | limit 0 ]
+| lookup [
+    <location query>
+    | append [ data record(join_key = "", country = "", region = "", ...) | limit 0 ]
+  ], sourceField: join_key, lookupField: join_key, prefix: "loc."
 ```
+
+The empty rows declare the optional columns. Without them, DQL rejects a query that leaves one out.
 
 ### Fields
 
@@ -158,57 +180,18 @@ Example queries for logins written as JSON: [log records](docs/queries/example-l
 
 Every source becomes a **sighting**: one user, in one place, for one stretch of time. Detection only sees sightings, so a new source needs an adapter and no change to the rules.
 
-```ts
-type LocationSource = 'gps' | 'log-coordinates' | 'city-lookup' | 'country';
+The types are in [`types.ts`](ui/app/model/types.ts).
 
-interface Sighting {
-  userKey: string | null;          // normalised identifier, used in memory only; null means unidentified
-  identityMatch: 'same' | 'mapped' | 'device';
-  source: 'rum-web' | 'rum-mobile' | 'log-login' | 'log-transaction';
-  application: string;
-  firstSeen: string;               // UTC
-  lastSeen: string;                // UTC
-  place: { city?: string; region?: string; country: string };
-  coordinates?: { lat: number; lon: number; radiusKm: number; from: LocationSource };
-  client: { instanceId?: string; os?: string; browser?: string; rooted?: boolean; automated?: boolean };
-  network: { isp?: string; knownExit?: boolean };
-  sessionId?: string;              // dt.rum.session.id
-}
+### Queries
 
-interface TravelCase {
-  id: string;
-  rule: 'session' | 'device' | 'account';
-  identified: boolean;             // false puts the case in the Unidentified section
-  from: Sighting;
-  to: Sighting;
-  distanceKm: number;
-  minDistanceKm: number;           // after subtracting both error radii
-  gapMinutes: number;              // last seen at A to first seen at B
-  minSpeedKmh: number | null;      // null when the sightings overlap
-  parts: { rule: string; points: number }[];
-  risk: number;                    // 0 to 100
-  confidence: number;              // 0 to 100
-  status: 'open' | 'expected' | 'confirmed';
-}
-
-interface ApplicationScore {
-  application: string;
-  risk: number | null;             // null when there is too little data
-  identifiedUsers: number;
-  coverage: number;                // share of sessions with a user and a location
-}
-```
-
-### Draft queries
-
-The queries are kept as files, and the mockups display the same files:
+The app shows the same text in its DQL tabs, and a test keeps these files equal to the code:
 
 | Query | Returns |
 |---|---|
-| [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session, client and place, with the user and coordinates |
-| [`unidentified-sessions.dql`](docs/queries/unidentified-sessions.dql) | Sessions without a user ID, per application |
+| [`rum-sightings.dql`](docs/queries/rum-sightings.dql) | One row per session, client and place, with the user |
+| [`coverage.dql`](docs/queries/coverage.dql) | Identified users, usable sessions and sessions without a user ID, per application |
 | [`people-by-place.dql`](docs/queries/people-by-place.dql) | Sessions per city, for the dots on the globe |
-| [`coverage.dql`](docs/queries/coverage.dql) | Identified users and usable sessions per application |
+| [`rum-history.dql`](docs/queries/rum-history.dql) | Places, providers and devices of each user in the 30 days before the window |
 | [`example-log-records.dql`](docs/queries/example-log-records.dql) | Example for the first log field |
 | [`example-log-location.dql`](docs/queries/example-log-location.dql) | Example for the second log field |
 
@@ -219,7 +202,7 @@ flowchart LR
   A[RUM events] --> S[Sightings]
   B[RUM sessions] --> S
   C[Login and transaction logs] --> S
-  P[City lookup] --> D
+  P[City list in the app] --> D
   S --> D[Give each a point and an error radius]
   D --> E[Pair by session, device or user]
   E --> F{Possible within<br/>airliner speed?}
@@ -233,8 +216,8 @@ flowchart LR
 
 1. **Collect** RUM and log records for the time window. Leave out synthetic tests and robots.
 2. **Identify.** Match RUM and log users on the same identifier, or on a mapping you supply. RUM sessions without a user are kept, but only the session and device rules can use them.
-3. **Locate** each sighting with GPS, then log coordinates, then the city lookup.
-4. **Merge** nearby records from the same session and place into one sighting.
+3. **Locate** each sighting with GPS, then log coordinates, then the city list.
+4. **Merge** records of one client in one place into a single stay, as long as the user was nowhere else in between.
 5. **Compare** each sighting with the next one that shares its session, device or user ID, and with any it overlaps. See [Rules](#rules).
 6. **Test the trip.** Subtract both error radii from the great-circle distance, then divide by the time between leaving A and appearing at B. The result is the slowest speed that could explain both sightings.
 7. **Open a case** if the shortest distance is at least 300 km and that speed is at least 900 km/h, roughly the cruising speed of an airliner. Sightings that overlap, or are within 5 minutes, count as simultaneous. This also absorbs small clock differences between RUM and logs.
@@ -271,7 +254,7 @@ These sessions go into their own **Unidentified** section:
 |---|--:|--:|
 | Mobile GPS | 10 km, the rounding Dynatrace applies when masking is on | 0.95 |
 | Coordinates from a log query | 50 km | 0.9 |
-| City lookup, for RUM or logs | 50 km | 0.8 |
+| City list, for RUM or logs | 50 km | 0.8 |
 | Region or country only, or an ambiguous city | Too coarse | Shown as context, opens no case |
 
 The radii without a source and the quality values are starting assumptions to tune with real data.
@@ -289,7 +272,7 @@ The radii without a source and the quality values are starting assumptions to tu
 
 ## Scoring
 
-All weights are starting assumptions. The app will show them, let an admin change them, and record which version produced a score.
+All weights are starting assumptions. The app shows them on Technical design. An admin can change the limits, but not the weights yet.
 
 ### Case risk, 0 to 100
 
@@ -313,7 +296,7 @@ Evidence then adds or removes points, and the total is kept between 0 and 100:
 | Sensitive action afterwards | +5 | | |
 | Rooted device or automated browser | +5 | | |
 
-"New" means not seen in the earlier history of that user, or of that device if there is no user. RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
+"New" means not seen in the earlier history of that user, or of that device if there is no user. With no history, the app claims nothing is new. It looks back 30 days in RUM and 14 days in logs. RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
 
 | Band | Critical | High | Medium | Low |
 |---|:-:|:-:|:-:|:-:|
@@ -331,7 +314,7 @@ The identity match is 1.0 for the same identifier, 0.9 for a user mapped between
 
 ### Worked example
 
-This is the case in the mockups: a web session in Singapore, then a login log from São Paulo 42 minutes later.
+This is the first case in demo mode: a web session in Singapore, then a login log from São Paulo 42 minutes later.
 
 | Step | Result |
 |---|--:|
@@ -354,17 +337,18 @@ score    = 100 × (1 − e^(−rate))
 ```
 
 - The score uses the same bands as cases, and higher is worse.
-- Cases from the Unidentified section are left out.
+- Cases from the Unidentified section are left out, and so are cases marked as expected.
 - An application with fewer than 100 identified users is "not scored".
 - Coverage always appears next to the score. A low score with low coverage does not mean that an application is safe.
 
-The rules are in [`scoring.mjs`](docs/mockups/src/scoring.mjs), which also produces the numbers in the mockups.
+The rules are in [`scoring.ts`](ui/app/model/scoring.ts) and [`detect.ts`](ui/app/model/detect.ts). Demo mode, live mode and the tests all use them.
 
-### How we will check accuracy
+### How accuracy is checked
 
 - **Unit tests** for each rule, distance, date line, overlap, missing data and every weight.
-- **Planted cases:** test accounts used through exits in known places, with a known answer.
-- **Review:** analysts mark cases as confirmed or expected, and the app reports the share confirmed in each band.
+- **Planted trips on a real environment:** the app's own queries read invented logins and RUM sessions, inline and without storing them. All three login trips and both RUM jumps were found, and none of the lookalikes: a short trip, a slow one, failed logins only, and an ambiguous city name.
+- **Next, real use:** test accounts used through exits in known places.
+- **Review:** analysts mark cases as confirmed or expected. A report of the share confirmed in each band is planned.
 - **Tuning on past data** before any alert is switched on.
 
 ## DQL tabs
@@ -376,19 +360,7 @@ Every widget that shows data has two tabs: **View**, and **DQL** with the query 
 - The tab shows the exact query text, time window and time of the last run. The text can be copied or opened in Notebooks.
 - A widget that uses RUM and logs shows one query per source, including the log queries an admin entered.
 - Scores are calculated in the app after the query. For those widgets, the tab also lists the steps that follow and links to Technical design, because the query alone would not reproduce the score.
-- Cases are found by a scheduled run, so each run stores the queries it used. A later edit to a log source does not change what an older case shows.
 - In demo mode the tab shows the query that live mode would run, marked as not run.
-
-| Widget | Query |
-|---|---|
-| Globe: people | `people-by-place` |
-| Globe: arcs, case list, case details, case counts | `rum-sightings` and each log source |
-| Application risk | `rum-sightings`, each log source, and `coverage` |
-| Identified users, trust in the scores | `coverage` |
-| Unidentified: session counts | `unidentified-sessions` |
-| Unidentified: jumps | `rum-sightings` |
-| Signals | One query per signal, written when that signal is built |
-| Recommendations | The query behind the finding that triggered it |
 
 Explanations, such as the Technical design page, have no data and no DQL tab.
 
@@ -396,33 +368,26 @@ Explanations, such as the Technical design page, have no data and no DQL tab.
 
 ```mermaid
 flowchart TB
-  subgraph Sources
-    R[RUM web and mobile]
-    L[Login and transaction logs]
-  end
-  R --> G[(Grail)]
-  L --> G
-  K[City lookup table] --> G
-  G --> F[App function<br/>detect and score]
-  W[Workflow schedule] --> F
-  C[App settings<br/>log queries, limits, exits, sites] --> F
-  F --> ST[(App state<br/>cases without identities)]
-  ST --> UI[App UI]
-  G -- the viewer's own permissions --> UI
-  M[Demo data] --> UI
-  W --> N[Alerts]
+  R[RUM web and mobile] --> G[(Grail)]
+  L[Login and transaction logs] --> G
+  G -- the viewer's own permissions --> D[Detection and scoring<br/>in the browser]
+  P[City list in the app] --> D
+  C[App settings<br/>log queries, limits, exits] --> D
+  M[Demo data] --> D
+  D --> UI[Screens]
+  UI <--> ST[(App state<br/>verdicts, without identities)]
 ```
 
 | Part | Choice | Reason |
 |---|---|---|
 | App | Dynatrace App Toolkit, React, TypeScript, Strato components | Standard for Dynatrace apps |
 | Globe | `three-globe`, bundled with land shapes | Strato's `MapView` is a flat map. Apps [cannot fetch from other domains](https://developer.dynatrace.com/develop/guides/security/configure-csp-rules/) in the browser, so no map tiles |
-| Globe fallback | A 2D canvas globe, as in the mockups | For browsers without WebGL, and for reduced motion |
+| Globe fallback | A 2D canvas globe | For browsers without WebGL |
 | Detection | A pure TypeScript module | The same code serves live mode, demo mode and tests |
-| Schedule | A workflow that calls the app function | Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory, so queries aggregate first and run in slices |
-| Case storage | App state, up to [10 MB per value and 50 MB per app](https://developer.dynatrace.com/develop/platform-services/services/state-service/) | Enough for case records. Raw data stays in Grail |
+| When it runs | When someone opens the app or refreshes | A scheduled run in an app function is planned. Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory |
+| Storage | App state holds a hashed case ID and its verdict for 60 days | Raw data stays in Grail |
 
-> **Accepted limit: RUM cases are not instant.** The user comes from the session record. A web session ends after 30 minutes without activity and can last 6 hours, so a RUM case can appear well after the event. The app shows when RUM data was last complete. Login logs can shorten the delay.
+> **Accepted limit: RUM cases are not instant.** The user comes from the session record. A web session ends after 30 minutes without activity and can last 6 hours, so a RUM case can appear well after the event. Login logs can shorten the delay.
 
 The app does not block logins. That remains the job of the identity provider.
 
@@ -430,10 +395,10 @@ The app does not block logins. That remains the job of the identity provider.
 
 The app processes personal data: identities, IP addresses and locations. Agree the purpose, retention and access with your privacy team before a pilot, especially for the staff use cases.
 
-- **Identities are not stored in app state.** Every user of an app can read its state, so stored names would bypass Grail permissions. Cases keep session or log record references, and the app looks up the user with the viewer's own permissions.
-- **Viewers without access to sensitive fields** see city-level cases without the user's name.
+- **Identities are not stored in app state.** Every user of an app can read its state, so stored names would bypass Grail permissions. Only a hashed case ID and its verdict are kept.
+- **Viewers without access to sensitive fields** get no user from Grail, so for them RUM sessions land in Unidentified.
 - **Logs are masked at ingest.** Drop passwords, tokens, full account numbers and unneeded payloads in OpenPipeline.
-- **Log queries are entered by admins only.** They run with the permissions of the viewer or the workflow, so a query cannot reveal logs that person or workflow could not read.
+- **Log queries are entered by admins only.** Grant `app-settings:objects:write` to admins only. The queries run with the viewer's permissions, so they cannot reveal logs that person could not read. Everyone who can open the app can read the query text.
 - **A case is a reason to look**, and never proof about a person.
 
 | Permission | Why |
@@ -442,10 +407,9 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 | `storage:logs:read` | Login and transaction logs |
 | `storage:buckets:read` | The buckets that hold them |
 | `storage:fieldsets:read` for `builtin-sensitive-user-events-and-sessions` | User identifiers, IP addresses and coordinates, which are [hidden by default](https://docs.dynatrace.com/docs/observe/digital-experience/rum/permissions) |
-| `state:app-states:read`, `state:app-states:write` | Cases and review status |
-| `storage:files:read` | The city lookup |
-| `storage:files:write`, admins only | Uploading the city lookup |
-| `app-settings:objects:read` | Log queries, limits, exits and sites |
+| `state:app-states:read`, `state:app-states:write`, `state:app-states:delete` | Verdicts on cases |
+| `storage:files:read` | Lookup tables that a location query may use |
+| `app-settings:objects:read` | Log queries, limits and known exits |
 | `app-settings:objects:write`, admins only | Changing them |
 
 ### Setup checklist for live mode
@@ -453,32 +417,31 @@ The app processes personal data: identities, IP addresses and locations. Agree t
 1. Meet the [requirements](#requirements). For the user ID, use a stable internal ID instead of an email address if you can.
 2. Check the Unidentified section to confirm that IDs arrive.
 3. Ingest login logs with the original client IP address, the user, the result and a timestamp.
-4. Upload the city lookup from Data setup.
-5. Enter and test the two queries for each log source.
-6. Use the same user identifier in RUM and logs, or supply a mapping.
-7. List VPN, proxy and office exits.
+4. Enter and test the two queries for each log source.
+5. Use the same user identifier in RUM and logs, or supply a mapping.
+6. List VPN, proxy and office exits.
 
 ## Demo mode
 
 Demo mode lets someone explore the whole app without RUM, logs or special permissions.
 
-- A switch in the header turns it on, and a visible label stays on every screen.
-- It runs no queries. A fixed seed creates the same users, trips and signals each time.
+- A switch at the top turns it on, and a visible label stays on every screen.
+- It runs no queries, and shows the same invented users and trips each time.
 - Its sightings go through the real detection module, so demo scores follow the same rules.
 - It covers all three rules, false alarms, a low-coverage application and one whose sessions have no user ID.
 - All names are invented and use `example.com`.
 
 ## Build plan
 
-| Phase | Deliverable | Done when |
+| Phase | Deliverable | Status |
 |---|---|---|
-| 0. Prove the risky parts | A bare app with a globe, plus the draft queries and city lookup run on a real environment | The globe runs inside Dynatrace, the required fields hold data, a session that changes place shows both places, and the city match rate is known |
-| 1. Demo app | All seven screens and the DQL tabs on demo data | Selecting any case turns the globe to its two points |
-| 2. Detection | Three rules, scoring module, city lookup, unit tests | The worked example and edge cases pass |
-| 3. Live RUM | RUM adapter, Unidentified section, coverage, application scores | Planted RUM cases are found |
-| 4. Live logs | Data setup screen, log adapter, failed logins | A case can join a RUM session and a login log |
-| 5. Operations | Schedule, case review, settings, alerts | Analysts can work through a day of cases |
-| 6. More signals | The release 2 and 3 use cases | Each has its own limits and tests |
+| 0. Prove the risky parts | Globe, queries and city list on a real environment | Queries and city list done. The globe is checked in a local preview only, and the match rate of real RUM city names is unknown |
+| 1. Demo app | All seven screens and the DQL tabs | Done |
+| 2. Detection | Three rules, scoring, city list, unit tests | Done |
+| 3. Live RUM | RUM adapter, Unidentified section, coverage, application scores | Built. Needs a test with real sessions |
+| 4. Live logs | Data setup screen, log adapter, failed logins | Built. Needs a test with real logs |
+| 5. Operations | Verdicts and settings are built. Schedule and alerts are next | Partly built |
+| 6. More signals | The planned rows under [Use cases](#use-cases) | Two of six built |
 
 ## Future releases
 
@@ -490,25 +453,17 @@ Demo mode lets someone explore the whole app without RUM, logs or special permis
 
 Until then, a log source needs a location in its records, or in another table that the location query can reach.
 
-**More signals.** The release 2 and 3 rows under [Use cases](#use-cases).
+**More signals.** The planned rows under [Use cases](#use-cases).
 
 ## Open questions
 
 1. Which applications already send a user identifier, and does it match the one in the logs?
 2. Do the login logs already hold a city, country or coordinates? If they hold only an IP address, is there a table that maps it to a place?
-3. Who may upload the city lookup and edit log queries?
+3. Who may edit log queries?
 4. How many events and log records a day must a run process?
 5. Who reviews cases, and where should alerts go?
 6. Are the staff use cases in scope for the first live release?
 
-## Mockups
+## Credits
 
-The images come from [`docs/mockups/src`](docs/mockups/src). The DQL tab and Data setup images show the files in [`docs/queries`](docs/queries). To change and rebuild them you need Node.js, Playwright and ffmpeg:
-
-```bash
-cd docs/mockups/src
-npm install
-npm run render
-```
-
-Land shapes are from [world-atlas](https://github.com/topojson/world-atlas), which is based on Natural Earth.
+Land shapes are from [world-atlas](https://github.com/topojson/world-atlas), which is based on Natural Earth. City data is from [GeoNames](https://www.geonames.org/), under CC BY 4.0, through the `all-the-cities` and `cities.json` packages.

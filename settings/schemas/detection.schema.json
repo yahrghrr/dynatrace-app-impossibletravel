@@ -1,0 +1,42 @@
+{
+  "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
+  "dynatrace": "1",
+  "schemaId": "detection",
+  "version": "1.0.0",
+  "displayName": "Impossible Travel: detection limits",
+  "description": "Limits, known exits and accounts to leave out",
+  "multiObject": false,
+  "maturity": "EARLY_ADOPTER",
+  "properties": {
+    "maxSpeedKmh": {
+      "displayName": "Speed limit in km/h", "type": "integer", "default": 900, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 100, "maximum": 5000 }]
+    },
+    "minDistanceKm": {
+      "displayName": "Shortest distance in km", "type": "integer", "default": 300, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 50, "maximum": 5000 }]
+    },
+    "overlapMinutes": {
+      "displayName": "Minutes that count as simultaneous", "type": "integer", "default": 5, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 0, "maximum": 60 }]
+    },
+    "sharedExitUsers": {
+      "displayName": "Users behind one address before it is a shared exit", "type": "integer", "default": 20, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 2, "maximum": 100000 }]
+    },
+    "maxPlacesPerDay": {
+      "displayName": "Places in a day before a user is flagged", "type": "integer", "default": 3, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 1, "maximum": 50 }]
+    },
+    "failedLoginLimit": {
+      "displayName": "Failed logins before a user or address is flagged", "type": "integer", "default": 5, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 1, "maximum": 1000 }]
+    },
+    "knownExits": {
+      "displayName": "Known VPN and proxy exits", "description": "Provider names or IP addresses", "type": "list", "items": { "type": "text" }, "minObjects": 0, "maxObjects": 100, "default": [], "nullable": false
+    },
+    "excludedUsers": {
+      "displayName": "Accounts to leave out", "description": "Service and shared accounts", "type": "list", "items": { "type": "text" }, "minObjects": 0, "maxObjects": 100, "default": [], "nullable": false
+    }
+  }
+}
