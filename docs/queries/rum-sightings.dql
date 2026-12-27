@@ -16,6 +16,14 @@ fetch user.events
 | lookup [
     fetch user.sessions
     | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
+    | append [
+        fetch user.events
+        | filter characteristics.has_user_identifier == true and isNotNull(user.identifier)
+        | fields dt.rum.session.id, user.identifier, seen = start_time, open = 1
+      ]
+    | sort open asc, seen desc
+    | dedup dt.rum.session.id
     | fields dt.rum.session.id, user.identifier
   ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."
 | fieldsAdd user.identifier = session.user.identifier

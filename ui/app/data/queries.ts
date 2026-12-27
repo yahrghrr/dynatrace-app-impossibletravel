@@ -21,9 +21,21 @@ export interface QueryText {
 
 export const RECORD_LIMIT = 50_000;
 
-const USERS = `| lookup [
-    fetch user.sessions
+/**
+ * The user of each session. The session record is written only after the session has ended, so an
+ * open session takes the last user ID that its events carry.
+ */
+const users = (at = ''): string => `| lookup [
+    fetch user.sessions${at}
     | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
+    | append [
+        fetch user.events${at}
+        | filter characteristics.has_user_identifier == true and isNotNull(user.identifier)
+        | fields dt.rum.session.id, user.identifier, seen = start_time, open = 1
+      ]
+    | sort open asc, seen desc
+    | dedup dt.rum.session.id
     | fields dt.rum.session.id, user.identifier
   ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."`;
 
@@ -42,7 +54,7 @@ fetch user.events
   by: { dt.rum.session.id, dt.rum.instance.id, frontend.name,
         browser.name, os.name, client.isp,
         geo.city.name, geo.region.name, geo.country.iso_code }
-${USERS}
+${users()}
 | fieldsAdd user.identifier = session.user.identifier
 | fieldsRemove session.user.identifier, session.dt.rum.session.id
 | sort first_seen desc
@@ -53,7 +65,7 @@ fetch user.events
 | filter dt.rum.user_type == "real_user"
 | summarize located = countIf(isNotNull(geo.city.name) or isNotNull(geo.location.latitude)),
     by: { frontend.name, dt.rum.session.id }
-${USERS}
+${users()}
 | summarize {
     sessions = count(),
     usable = countIf(located > 0 and isNotNull(session.user.identifier)),
@@ -74,11 +86,7 @@ fetch user.events
 export const rumHistory = (from: string, to: string): string => `// Places, providers and devices each user had before the time window
 fetch user.events, from: "${from}", to: "${to}"
 | filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
-| lookup [
-    fetch user.sessions, from: "${from}", to: "${to}"
-    | filter isNotNull(user.identifier)
-    | fields dt.rum.session.id, user.identifier
-  ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."
+${users(`, from: "${from}", to: "${to}"`)}
 | summarize days = countDistinct(bin(start_time, 24h)),
     by: { user = session.user.identifier, instance = dt.rum.instance.id, isp = client.isp,
           country = geo.country.iso_code, region = geo.region.name, city = geo.city.name }

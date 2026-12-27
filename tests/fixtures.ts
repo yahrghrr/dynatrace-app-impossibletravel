@@ -37,16 +37,18 @@ export function testLogins(now: number): object[] {
 export function testRum(now: number): { events: object[]; sessions: object[] } {
   const events: object[] = [];
   const sessions: object[] = [];
-  const visit = (session: string, instance: string, user: string | null, hoursAgo: number, geo: Geo, over: object = {}) => {
+  const visit = (session: string, instance: string, user: string | null, hoursAgo: number, geo: Geo, over: object = {}, open = false) => {
     for (const minutes of [0, 4])
       events.push({
         start_time: new Date(now - hoursAgo * HOUR + minutes * 60_000).toISOString(), end_time: new Date(now - hoursAgo * HOUR + minutes * 60_000 + 900).toISOString(),
         'dt.rum.user_type': 'real_user', 'dt.rum.session.id': session, 'dt.rum.instance.id': instance, 'frontend.name': 'Test Web',
         'browser.name': 'Chrome', 'os.name': 'Windows', 'client.isp': 'Test ISP',
         'geo.country.iso_code': geo.country, 'geo.city.name': geo.city, 'geo.region.name': geo.region,
-        'geo.location.latitude': geo.lat ?? null, 'geo.location.longitude': geo.lon ?? null, 'device.is_rooted': false, 'browser.is_webdriver': false, ...over,
+        'geo.location.latitude': geo.lat ?? null, 'geo.location.longitude': geo.lon ?? null, 'device.is_rooted': false, 'browser.is_webdriver': false,
+        'characteristics.has_user_identifier': open, 'user.identifier': open ? user : null, ...over,
       });
-    if (!sessions.some((s) => (s as Record<string, unknown>)['dt.rum.session.id'] === session)) sessions.push({ start_time: new Date(now - hoursAgo * HOUR).toISOString(), 'dt.rum.session.id': session, 'user.identifier': user });
+    // Dynatrace writes the session record only after the session has ended
+    if (!open && !sessions.some((s) => (s as Record<string, unknown>)['dt.rum.session.id'] === session)) sessions.push({ start_time: new Date(now - hoursAgo * HOUR).toISOString(), 'dt.rum.session.id': session, 'user.identifier': user });
   };
   // One session in two places, and the browser changed: a copied session
   visit('s1', 'd1', 'rum.one', 6, { country: 'TH', city: 'Bangkok' });
@@ -58,6 +60,9 @@ export function testRum(now: number): { events: object[]; sessions: object[] } {
   visit('s4', 'd4', 'rum.two', 3, { country: 'MY', city: 'Kuala Lumpur' });
   visit('s5', 'd5', 'rum.three', 3, { country: 'SG', city: 'Singapore', lat: 1.3, lon: 103.8 }, { 'browser.name': null, 'os.name': 'iOS' });
   visit('s6', 'd4', 'rum.two', 2.9, { country: 'US', city: 'Ashburn', region: 'Virginia' }, { 'dt.rum.user_type': 'synthetic' });
+  // One user on two devices, in sessions that are still open
+  visit('s7', 'd7', 'rum.four', 0.3, { country: 'JP', city: 'Osaka' }, {}, true);
+  visit('s8', 'd8', 'rum.four', 0.15, { country: 'PT', city: 'Lisbon' }, { 'browser.name': 'Safari' }, true);
   return { events, sessions };
 }
 

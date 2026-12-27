@@ -52,17 +52,18 @@ describe.skipIf(!url || !token)('on a real environment', { timeout: 60_000 }, ()
   it('reads RUM sightings, users, coverage, places and history', async () => {
     const rum = testRum(now);
     const swap = (q: string) => q
-      .replace(/fetch user\.events(, from: "[^"]*", to: "[^"]*")?/, () => inline(rum.events, 'start_time', 'end_time'))
-      .replace(/fetch user\.sessions(, from: "[^"]*", to: "[^"]*")?/, () => inline(rum.sessions, 'start_time'));
+      .replace(/fetch user\.events(, from: "[^"]*", to: "[^"]*")?/g, () => inline(rum.events, 'start_time', 'end_time'))
+      .replace(/fetch user\.sessions(, from: "[^"]*", to: "[^"]*")?/g, () => inline(rum.sessions, 'start_time'));
     const [rows, coverage, people, history] = await Promise.all([RUM_SIGHTINGS, COVERAGE, PEOPLE, rumHistory('a', 'b')].map((q) => dql(swap(q))));
     const sightings = rumSightings(rows, places);
-    expect(sightings).toHaveLength(6);
+    expect(sightings).toHaveLength(8);
     expect(sightings.find((s) => s.sessionId === 's5')).toMatchObject({ source: 'rum-mobile', point: { from: 'gps' }, userKey: 'rum.three' });
     const cases = detect({ sightings, activity: [], history: new Map(), usersByIp: new Map() }, DEFAULT_SETTINGS);
-    expect(cases.map((c) => [c.rule, c.identified, c.risk, c.parts[1].id])).toEqual([['session', true, 80, 'clientChanged'], ['device', false, 29, 'sameDevice']]);
-    expect(rumCoverage(coverage)).toEqual([{ application: 'Test Web', sessions: 5, usable: 3, identifiedUsers: 3, withoutUser: 2 }]);
-    expect(people).toHaveLength(6);
+    expect(cases.map((c) => [c.rule, c.identified, c.risk, c.parts[1]?.id])).toEqual([['session', true, 80, 'clientChanged'], ['account', true, 60, undefined], ['device', false, 29, 'sameDevice']]);
+    expect(rumCoverage(coverage)).toEqual([{ application: 'Test Web', sessions: 7, usable: 5, identifiedUsers: 4, withoutUser: 2 }]);
+    expect(people).toHaveLength(8);
     expect(buildHistory(history).get('rum.one')?.countries).toEqual(new Set(['TH', 'PL']));
+    expect(buildHistory(history).get('rum.four')?.countries).toEqual(new Set(['JP', 'PT']));
   });
 
   it('runs the live queries unchanged', async () => {
