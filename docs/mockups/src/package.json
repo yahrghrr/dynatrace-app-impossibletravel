@@ -1,0 +1,7 @@
+{
+  "name": "impossible-travel-mockups",
+  "private": true,
+  "type": "module",
+  "scripts": { "render": "node render.mjs" },
+  "dependencies": { "d3-geo": "^3.1.1", "topojson-client": "^3.1.0", "world-atlas": "^2.0.2" }
+}

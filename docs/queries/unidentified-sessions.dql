@@ -1,0 +1,14 @@
+// Sessions without a user ID, per application
+fetch user.events
+| filter dt.rum.user_type == "real_user"
+| summarize events = count(), by: { frontend.name, dt.rum.session.id }
+| join [
+    fetch user.sessions
+    | fields dt.rum.session.id, user.identifier
+  ], on: { dt.rum.session.id }, fields: { user.identifier }
+| summarize {
+    sessions = count(),
+    without_user_id = countIf(isNull(user.identifier))
+  }, by: { frontend.name }
+| fieldsAdd without_user_id_percent = 100.0 * without_user_id / sessions
+| sort without_user_id desc

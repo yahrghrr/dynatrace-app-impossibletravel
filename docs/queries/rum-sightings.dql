@@ -1,0 +1,31 @@
+// One row per session, client and place. Rows without a user ID go to the Unidentified section
+fetch user.events
+| filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
+| summarize {
+    first_seen = min(start_time),
+    last_seen = max(end_time),
+    gps_latitude = takeAny(geo.location.latitude),
+    gps_longitude = takeAny(geo.location.longitude)
+  },
+  by: { dt.rum.session.id, dt.rum.instance.id, frontend.name,
+        browser.name, os.name, client.isp,
+        geo.city.name, geo.region.name, geo.country.iso_code }
+| join [
+    fetch user.sessions
+    | filter isNotNull(user.identifier)
+    | fields dt.rum.session.id, user.identifier
+  ], kind: leftOuter, on: { dt.rum.session.id }, fields: { user.identifier }
+| fieldsAdd
+    region_key = lower(concat(geo.country.iso_code, "|", coalesce(geo.region.name, ""), "|", coalesce(geo.city.name, ""))),
+    city_key = lower(concat(geo.country.iso_code, "||", coalesce(geo.city.name, "")))
+| lookup [ load "/lookups/impossible_travel/places" ],
+    sourceField: region_key, lookupField: key,
+    fields: { region_latitude = latitude, region_longitude = longitude }
+| lookup [ load "/lookups/impossible_travel/places" ],
+    sourceField: city_key, lookupField: key,
+    fields: { city_latitude = latitude, city_longitude = longitude }
+| fieldsAdd
+    latitude = coalesce(gps_latitude, region_latitude, city_latitude),
+    longitude = coalesce(gps_longitude, region_longitude, city_longitude)
+| fieldsRemove region_key, city_key, region_latitude, region_longitude, city_latitude, city_longitude
+| sort first_seen asc

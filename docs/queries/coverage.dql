@@ -1,0 +1,14 @@
+// Identified users per application, and the share of sessions that can be assessed
+fetch user.events
+| filter dt.rum.user_type == "real_user"
+| summarize located = countIf(isNotNull(geo.city.name)), by: { frontend.name, dt.rum.session.id }
+| join [
+    fetch user.sessions
+    | fields dt.rum.session.id, user.identifier
+  ], kind: leftOuter, on: { dt.rum.session.id }, fields: { user.identifier }
+| summarize {
+    sessions = count(),
+    usable = countIf(located > 0 and isNotNull(user.identifier)),
+    identified_users = countDistinct(user.identifier)
+  }, by: { frontend.name }
+| fieldsAdd coverage_percent = 100.0 * usable / sessions
