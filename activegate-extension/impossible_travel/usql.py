@@ -68,7 +68,7 @@ def to_session(row: dict, places: PlaceIndex) -> Session | None:
         device=_text(row.get("internalUserId")), application=_text(row.get("useraction.application")) or "Unnamed application",
         country=country, region=region, city=city, lat=point and point[0], lon=point and point[1],
         browser=_text(row.get("browserFamily")), os=_text(row.get("osFamily")), isp=_text(row.get("isp")), ip=_text(row.get("ip")),
-        tampered=str(row.get("rootedOrJailbroken")).lower() == "true",
+        tampered=str(row.get("rootedOrJailbroken")).lower() == "true", country_name=_text(row.get("country")),
     )  # fmt: skip
 
 

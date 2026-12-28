@@ -57,6 +57,7 @@ class Session:
     isp: str | None = None
     ip: str | None = None
     tampered: bool = False
+    country_name: str | None = None  # as RUM shows it, for people
 
     @property
     def place(self) -> str:

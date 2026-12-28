@@ -106,13 +106,19 @@ class Monitor:
     def reported(self, cases: list[Case], now: int) -> None:
         self._reported.add(cases, now, self._memory)
 
-    def summary(self) -> str:
+    def session_counts(self) -> dict[str, int]:
         s = self._sessions.values()
+        users = sum(1 for x in s if x.user)
+        return {"with_user": users, "without_user": len(s) - users, "without_known_city": sum(1 for x in s if x.lat is None)}
+
+    def summary(self) -> str:
+        n = self.session_counts()
         return (
-            f"{len(s)} sessions in memory, {sum(1 for x in s if x.user)} with a user, {sum(1 for x in s if x.lat is None)} without "
+            f"{len(self._sessions)} sessions in memory, {n['with_user']} with a user, {n['without_known_city']} without "
             f"a known city, {self.unusable} unusable"
         )
 
 
 def state_path(folder: str, url: str, config_id: str) -> Path:
-    return Path(folder) / f"impossible-travel-{hashlib.sha256(f'{url}|{config_id}'.encode()).hexdigest()[:16]}.json"
+    # The 2 stands for the fields that are reported. Raise it when they change, so that open cases are sent again with the new ones.
+    return Path(folder) / f"impossible-travel-2-{hashlib.sha256(f'{url}|{config_id}'.encode()).hexdigest()[:16]}.json"

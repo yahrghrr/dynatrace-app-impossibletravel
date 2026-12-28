@@ -2,15 +2,16 @@ import tempfile
 import time
 from datetime import timedelta
 
-from dynatrace_extension import DtEventType, Extension, Status, StatusValue
+from dynatrace_extension import DtEventType, Extension, MetricType, Status, StatusValue
 
-from .detect import Case, Settings
+from .detect import Settings
 from .monitor import Monitor, state_path
+from .output import BANDS, KEY, description, fields, gauges, title
 from .places import PlaceIndex
 from .usql import UsqlClient, UsqlError
 
 EVERY = timedelta(minutes=5)
-BANDS = {"critical": "error", "high": "error", "medium": "warn", "low": "info"}
+LEVELS = {"critical": "error", "high": "error", "medium": "warn", "low": "info"}
 
 
 def _now() -> int:
@@ -21,29 +22,11 @@ def _failed(e: UsqlError) -> Status:
     return Status(StatusValue.AUTHENTICATION_ERROR if e.code in (401, 403) else StatusValue.DEVICE_CONNECTION_ERROR, str(e))
 
 
-def title(c: Case) -> str:
-    gap = "at the same time" if c.min_speed_kmh is None and c.gap_minutes == 0 else f"in {c.gap_minutes:.0f} min"
-    return f"Impossible travel: {c.start.city} to {c.end.city}, {c.distance_km:.0f} km {gap}"
-
-
-def fields(c: Case, show_user: bool) -> dict[str, str]:
-    user = c.end.user or c.start.user
-    if user and not show_user:
-        user = f"{user[0]}***"
-    return {
-        "travel.case_id": c.key, "travel.risk": str(c.risk), "travel.band": c.band, "travel.confidence": str(c.confidence),
-        "travel.rule": c.rule, "travel.user": user or "unidentified", "travel.application": c.end.application,
-        "travel.from": f"{c.start.city}, {c.start.country}", "travel.to": f"{c.end.city}, {c.end.country}",
-        "travel.distance_km": f"{c.distance_km:.0f}", "travel.gap_minutes": f"{c.gap_minutes:.0f}",
-        "travel.from_session": c.start.id, "travel.to_session": c.end.id, "travel.reasons": c.reasons[:250],
-    }  # fmt: skip
-
-
 class ImpossibleTravel(Extension):
     def initialize(self):
         config = self.activation_config["endpoints"][0]
         self.alert_from = int(config.get("alertFromRisk", 60))
-        self.show_users = bool(config.get("showUserIds", False))
+        self.show_users = bool(config.get("showUserIds", True))
         self.monitor = Monitor(
             UsqlClient(config["url"], config["token"]),
             PlaceIndex(),
@@ -74,15 +57,18 @@ class ImpossibleTravel(Extension):
         except UsqlError as e:
             return _failed(e)
         for c in new:
-            details = fields(c, self.show_users)
-            self.report_log_event({"content": title(c), "status": BANDS[c.band], "log.source": "impossible-travel", **details})
+            name, details = title(c, self.show_users), fields(c, self.show_users)
+            self.report_log_event({"content": name, "status": LEVELS[c.band], "log.source": "impossible-travel", **details})
             if c.risk >= self.alert_from:
-                # Problems reach mail and chat, so they carry the case number and never the user.
-                details.pop("travel.user")
-                self.report_dt_event(DtEventType.CUSTOM_ALERT, title(c), timeout=60, properties=details)
+                text = {"dt.event.description": description(c, self.show_users)}
+                self.report_dt_event(DtEventType.CUSTOM_ALERT, name, timeout=60, properties=details | text)
         self.monitor.reported(new, now)
+        for key, value, dimensions in gauges(cases, self.monitor.session_counts(), self.show_users):
+            self.report_metric(key, value, dimensions)
         for band in BANDS:
-            self.report_metric("custom.impossible_travel.cases", sum(1 for c in cases if c.band == band), {"band": band})
+            # Dynatrace adds .count to the name of a counter unless it is there already.
+            count = sum(c.band == band for c in new)
+            self.report_metric(KEY + "new_cases.count", count, {"band": band}, metric_type=MetricType.DELTA)
         message = f"{self.monitor.summary()}, {len(cases)} cases, {len(new)} new"
         self.logger.info(message)
         return Status(StatusValue.OK, message)

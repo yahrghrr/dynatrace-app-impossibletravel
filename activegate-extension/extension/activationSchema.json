@@ -111,11 +111,11 @@
           "maxObjects": 1
         },
         "showUserIds": {
-          "displayName": "Write full user IDs to the log",
-          "description": "Off: only the first letter is written",
+          "displayName": "Show full user IDs",
+          "description": "In problems, logs and metrics. Off: only the first letter",
           "type": "boolean",
           "nullable": false,
-          "default": false,
+          "default": true,
           "maxObjects": 1
         },
         "knownExits": {

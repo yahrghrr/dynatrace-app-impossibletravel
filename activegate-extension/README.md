@@ -1,14 +1,25 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: first test version.** On 28 December 2026 it ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. It has not run on Dynatrace Managed or with many sessions yet.
+> **Status: test version.** On 28 December 2026, version 0.1.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. Version 0.2.0 adds the details, more metrics and the dashboard, and has passed only local tests. Neither has run on Dynatrace Managed or with many sessions yet.
 
 This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
-| It sends | When |
-|---|---|
-| A log record with `log.source="impossible-travel"` | Once for each new case, or again if its risk rises |
-| A problem | When the risk score reaches the limit in the settings, 60 by default |
-| The metric `custom.impossible_travel.cases`, by band | Every run |
+| It sends | When | What it holds |
+|---|---|---|
+| A log record with `log.source="impossible-travel"` | Once for each new case, or again if its risk rises | User, application, risk and reasons, and for each side the place, coordinates, times, browser, system, provider and IP address, as `travel.*` attributes |
+| A problem | The same, when the risk score reaches the limit in the settings, 60 by default | The same attributes and a readable description |
+| Metrics | Every run | See below |
+
+| Metric `custom.impossible_travel.…` | Meaning | Dimensions |
+|---|---|---|
+| `cases` | Cases now in memory | `band` |
+| `new_cases.count` | Cases found in this run | `band` |
+| `case.risk`, `case.distance_km`, `case.gap_minutes` | Details of the 100 riskiest cases | `case`, `user`, `from`, `to`, `to_country`, `application`, `rule` |
+| `sessions` | Sessions now in memory | `state`: `with_user`, `without_user` or `without_known_city` |
+
+Custom metrics count towards the licence. Eleven values are sent every 5 minutes, and three more for each case, until the case leaves the memory after 24 hours.
+
+User IDs are written in full, so everyone who can read these problems, logs and metrics can see them, and so can every notification or workflow that the problem starts. Turn off **Show full user IDs** to write only the first letter.
 
 ## What you need
 
@@ -27,7 +38,15 @@ This extension finds impossible travel without AppEngine or Grail, so it also su
 
 If the status says **checking signature failed**, `root.pem` is missing on the ActiveGate, or `dtuserag` cannot read it. Correct step 2 and restart the `extensionsmodule` service. Dynatrace then tries again by itself within a few minutes.
 
+To update, upload the new zip and activate that version. The certificate and the configuration stay as they are. Open cases are then reported once more if the new version has new fields.
+
 The status of the configuration shows how many sessions were read, how many have a user, and how many cases were found.
+
+## Dashboard
+
+[`dashboard/impossible-travel-managed.json`](dashboard/impossible-travel-managed.json) is a classic dashboard. In Dynatrace Managed, open **Dashboards**, choose **Import dashboard** and select the file. It does not work in the new Dashboards app of Dynatrace SaaS.
+
+It shows current and new trips, a table of trips by user, trips by destination country, and two USQL tables. It needs only the metrics and RUM data, not Log Monitoring. The USQL tables always show full user IDs. To add a list of log records, add a **Log query table** tile with the query `log.source="impossible-travel"`.
 
 ## Limits
 
