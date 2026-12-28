@@ -1,6 +1,6 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: first test version.** It passed its tests against a stand-in for Dynatrace. It has not run on a real ActiveGate yet.
+> **Status: first test version.** On 28 December 2026 it ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. It has not run on Dynatrace Managed or with many sessions yet.
 
 This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
@@ -24,6 +24,8 @@ This extension finds impossible travel without AppEngine or Grail, so it also su
    - Windows: `%PROGRAMDATA%\dynatrace\remotepluginmodule\agent\conf\certificates`
 3. Open **Extensions**, choose **Upload custom extension** and pick the zip file. Do not unpack it.
 4. Add a monitoring configuration, choose the ActiveGate group, and enter the environment address and the token.
+
+If the status says **checking signature failed**, `root.pem` is missing on the ActiveGate, or `dtuserag` cannot read it. Correct step 2 and restart the `extensionsmodule` service. Dynatrace then tries again by itself within a few minutes.
 
 The status of the configuration shows how many sessions were read, how many have a user, and how many cases were found.
 
