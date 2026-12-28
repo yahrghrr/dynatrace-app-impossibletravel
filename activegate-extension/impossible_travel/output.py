@@ -48,7 +48,7 @@ def title(c: Case, show_user: bool) -> str:
 
 
 def _speed(c: Case) -> str:
-    return "sessions overlap" if c.min_speed_kmh is None else f"at least {c.min_speed_kmh:.0f} km/h"
+    return "too close together to calculate" if c.min_speed_kmh is None else f"at least {c.min_speed_kmh:.0f} km/h"
 
 
 def description(c: Case, show_user: bool) -> str:

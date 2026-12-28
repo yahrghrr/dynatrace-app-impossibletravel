@@ -1,6 +1,6 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: test version.** On 28 December 2026, version 0.1.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. Version 0.2.0 adds the details, more metrics and the dashboard, and has passed only local tests. Neither has run on Dynatrace Managed or with many sessions yet.
+> **Status: test version.** On 28 December 2026, version 0.1.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. Version 0.2.0 sent the same trip with its details to a problem and a log record. The dashboard has not been imported yet, and the extension has not run on Dynatrace Managed or with many sessions yet.
 
 This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 

@@ -38,7 +38,8 @@ class ImpossibleTravel(Extension):
             ),
             memory_hours=int(config.get("memoryHours", 24)),
             history_days=int(config.get("historyDays", 7)),
-            state=state_path(tempfile.gettempdir(), config["url"], self.monitoring_config_id or ""),
+            # Another choice about user IDs starts a new file, so that open cases are sent again with or without the names.
+            state=state_path(tempfile.gettempdir(), f"{config['url']}|{self.show_users}", self.monitoring_config_id or ""),
         )
         self.schedule(self.check, EVERY)
 

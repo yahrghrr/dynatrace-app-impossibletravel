@@ -42,7 +42,7 @@ def test_missing_details_do_not_break_a_case():
     bare = dict.fromkeys(("user", "region", "browser", "os", "isp", "ip", "country_name"))
     case = replace(CASE, start=replace(PJ, **bare), end=replace(OT, **bare), min_speed_kmh=None, gap_minutes=0)
     assert title(case, True) == "Impossible travel: unidentified, Petaling Jaya to Bucharest, 8617 km at the same time"
-    assert "" not in fields(case, True).values() and "sessions overlap" in description(case, True)
+    assert "" not in fields(case, True).values() and "too close together" in description(case, True)
 
 
 def test_names_from_a_browser_stay_harmless():
