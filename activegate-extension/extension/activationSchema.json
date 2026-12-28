@@ -1,0 +1,201 @@
+{
+  "types": {
+    "dynatrace.datasource.python:impossible_travel-endpoint": {
+      "type": "object",
+      "displayName": "Environment",
+      "summaryPattern": "{url}",
+      "properties": {
+        "url": {
+          "displayName": "Environment address",
+          "description": "SaaS: https://<environment-id>.live.dynatrace.com. Managed: https://<cluster>/e/<environment-id>",
+          "type": "text",
+          "nullable": false,
+          "default": "",
+          "constraints": [
+            {
+              "type": "LENGTH",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          ],
+          "maxObjects": 1
+        },
+        "token": {
+          "displayName": "API token",
+          "description": "Access token with the scope DTAQLAccess (User sessions)",
+          "type": "secret",
+          "nullable": false,
+          "default": "",
+          "constraints": [
+            {
+              "type": "LENGTH",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          ],
+          "maxObjects": 1
+        },
+        "memoryHours": {
+          "displayName": "Hours of sessions to remember",
+          "description": "24 covers every impossible trip at 900 km/h. The first run looks back this far",
+          "type": "integer",
+          "nullable": false,
+          "default": 24,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 24,
+              "maximum": 168
+            }
+          ],
+          "maxObjects": 1
+        },
+        "historyDays": {
+          "displayName": "Days of earlier history",
+          "description": "Used to tell whether a country, provider or device is new. 0 turns it off",
+          "type": "integer",
+          "nullable": false,
+          "default": 7,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 0,
+              "maximum": 35
+            }
+          ],
+          "maxObjects": 1
+        },
+        "maxSpeedKmh": {
+          "displayName": "Maximum speed in km/h",
+          "description": "A faster trip counts as impossible",
+          "type": "integer",
+          "nullable": false,
+          "default": 900,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 100,
+              "maximum": 5000
+            }
+          ],
+          "maxObjects": 1
+        },
+        "minDistanceKm": {
+          "displayName": "Minimum distance in km",
+          "description": "Shorter trips are ignored",
+          "type": "integer",
+          "nullable": false,
+          "default": 300,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 50,
+              "maximum": 5000
+            }
+          ],
+          "maxObjects": 1
+        },
+        "alertFromRisk": {
+          "displayName": "Open a problem from this risk score",
+          "description": "60 is high and 80 is critical. Every case is logged",
+          "type": "integer",
+          "nullable": false,
+          "default": 60,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 0,
+              "maximum": 100
+            }
+          ],
+          "maxObjects": 1
+        },
+        "showUserIds": {
+          "displayName": "Write full user IDs to the log",
+          "description": "Off: only the first letter is written",
+          "type": "boolean",
+          "nullable": false,
+          "default": false,
+          "maxObjects": 1
+        },
+        "knownExits": {
+          "displayName": "Known VPN and proxy exits",
+          "description": "Provider names or IP addresses, as RUM shows them",
+          "type": "list",
+          "items": {
+            "type": "text",
+            "constraints": [
+              {
+                "type": "LENGTH",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            ]
+          },
+          "nullable": false,
+          "default": [],
+          "minObjects": 0,
+          "maxObjects": 100
+        },
+        "excludedUsers": {
+          "displayName": "Excluded users",
+          "description": "Shared or service accounts that never open a case",
+          "type": "list",
+          "items": {
+            "type": "text",
+            "constraints": [
+              {
+                "type": "LENGTH",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            ]
+          },
+          "nullable": false,
+          "default": [],
+          "minObjects": 0,
+          "maxObjects": 100
+        }
+      }
+    },
+    "pythonRemote": {
+      "type": "object",
+      "properties": {
+        "endpoints": {
+          "displayName": "Environment to check",
+          "type": "list",
+          "items": {
+            "type": {
+              "$ref": "#/types/dynatrace.datasource.python:impossible_travel-endpoint"
+            }
+          },
+          "nullable": false,
+          "minObjects": 1,
+          "maxObjects": 1,
+          "metadata": {
+            "addItemButton": "Add environment"
+          }
+        }
+      }
+    }
+  },
+  "dynatrace": "1",
+  "description": "Impossible travel configuration",
+  "schemaId": "python-extension.activation",
+  "displayName": "Impossible travel configuration",
+  "ownerProductManagement": "dynatrace",
+  "ownerDevelopment": "dynatrace",
+  "maturity": "GENERAL_AVAILABILITY",
+  "allowedScopes": [
+    "tenant"
+  ],
+  "multiObject": false,
+  "properties": {
+    "pythonRemote": {
+      "displayName": "Python Remote Extension",
+      "type": {
+        "$ref": "#/types/pythonRemote"
+      }
+    }
+  }
+}

@@ -29,11 +29,8 @@ export const fold = (s: string): string =>
     .trim();
 
 let countryCodes: Map<string, string> | undefined;
-/** Accepts a two-letter code or an English country name. Returns undefined when it is neither. */
-export function countryCode(value: string | null | undefined): string | undefined {
-  const v = value?.trim();
-  if (!v) return undefined;
-  if (/^[A-Za-z]{2}$/.test(v)) return v.toUpperCase();
+/** Folded English country names and their codes. */
+export function countryNames(): Map<string, string> {
   if (!countryCodes) {
     countryCodes = new Map();
     const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
@@ -47,7 +44,15 @@ export function countryCode(value: string | null | undefined): string | undefine
     for (const [name, code] of [['united states of america', 'US'], ['usa', 'US'], ['uk', 'GB'], ['great britain', 'GB'], ['russian federation', 'RU'], ['turkey', 'TR'], ['viet nam', 'VN'], ['republic of korea', 'KR'], ['korea', 'KR'], ['united kingdom', 'GB'], ['germany', 'DE'], ['france', 'FR'], ['hong kong', 'HK'], ['macau', 'MO'], ['myanmar', 'MM'], ['czech republic', 'CZ']])
       countryCodes.set(name, code);
   }
-  return countryCodes.get(fold(v));
+  return countryCodes;
+}
+
+/** Accepts a two-letter code or an English country name. Returns undefined when it is neither. */
+export function countryCode(value: string | null | undefined): string | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  if (/^[A-Za-z]{2}$/.test(v)) return v.toUpperCase();
+  return countryNames().get(fold(v));
 }
 
 export function countryName(code: string): string {
