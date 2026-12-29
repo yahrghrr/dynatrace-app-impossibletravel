@@ -1,6 +1,6 @@
 # Impossible travel and failed login extension for an ActiveGate
 
-> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.3.1 with the scan and alert settings ran there on 29 December. Version 0.4 adds the diagnostics and version 0.5 the failed logins, and both have passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
+> **Status.** On 29 December 2026, version 0.5.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and real failed logins, and sent the problems, log records and metrics. Version 1.0.0 reads large environments much faster and has passed local tests, load tests and a security scan. The extension has not run on Dynatrace Managed yet.
 
 This extension finds impossible travel and repeated failed logins without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes by default, and applies the same travel rules and scores as the app. The two detectors work independently, and each can be switched off. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
@@ -27,6 +27,8 @@ Custom metrics count towards the licence. Sixteen values are sent on every scan,
 
 User IDs are written in full, so everyone who can read these problems, logs and metrics can see them, and so can every notification or workflow that the problem starts. Turn off **Show full user IDs** to write only the first letter. The anonymous ID, which Dynatrace gives a browser or app as `internalUserId`, is always written for failed logins.
 
+It uses RUM Classic, USQL, custom metrics, events and Log Monitoring Classic, and works with classic licensing. It needs no Grail, DQL, AppEngine or Dynatrace Platform Subscription. Custom metrics and log records consume Davis data units.
+
 ## Scan and alert settings
 
 | Setting | Choices | Default |
@@ -41,7 +43,7 @@ User IDs are written in full, so everyone who can read these problems, logs and 
 | Failed logins: Login Keyword | Part of the login page address. See below | Common names |
 | Failed logins: Failed Login Keyword | Part of the address after a failed login. See below | Common words |
 
-A repeated alert keeps the same problem open while the trip is remembered. It normally does not open a new problem each time. The 100 riskiest trips are repeated. Each case is logged once, whatever these settings say.
+A repeated alert keeps the same problem open while the trip is remembered. It normally does not open a new problem each time. One scan opens or repeats at most 100 problems of each kind, the riskiest first, and the rest follow in the next scans. Each case is logged once, whatever these settings say.
 
 ## Failed logins
 
@@ -52,7 +54,7 @@ RUM has no event for a failed login, so the extension watches the login page. A 
 
 If a session has at least as many loads with an error in the address as repeated ones, only those with an error count.
 
-**Login Keyword.** Without it, addresses with login, logon, log-in, signin, sign-in or sign_in are login pages. If the login page has another address, enter a part of it, such as `/account/enter`. The query then uses `targetUrl LIKE "*/account/enter*"`, so upper and lower case must match. Separate several keywords with commas.
+**Login Keyword.** Without it, addresses with login, logon, log-in, signin, sign-in or sign_in are login pages. If the login page has another address, enter a part of it, such as `/account/enter`. The query then uses `targetUrl LIKE "%/account/enter%"`, so upper and lower case must match. Separate several keywords with commas.
 
 **Failed Login Keyword.** If a failed login leads to an address of its own, enter a part that appears only then, such as `status=2` or `/access-refused`. Then nothing else counts as a failed login. If only values after an `=` differ, check that **Mask personal data in URIs** is off, because it hides them.
 
@@ -119,6 +121,26 @@ Each session also says whether its city was found. If there is no session at all
 
 **A failed login is missing.** The `failed_logins` part of each scan lists the login pages that were found, without their query, and how many loads had an error in the address. If the list is empty, the Login Keyword does not match. `sessions_waiting` counts sessions that will be checked in the next scan.
 
+## Speed
+
+Load test of the package against a stand-in for USQL, with the default settings. The memory of an ActiveGate extension is limited to 500 MB by default.
+
+| Sessions a day | USQL answers in | First scan | Later scans | Memory |
+|---|---|---|---|---|
+| 10,000 | 0.5 s | 5 s | 1 s | 91 MB |
+| 100,000 | 0.5 s | 18 s | 2 s | 204 MB |
+| 100,000 | 2 s | 52 s | 5 s | 191 MB |
+| 250,000 | 0.5 s | 38 s | 9 s | 342 MB |
+
+The first scan reads the last 24 hours, and later ones only what is new. Earlier history is read only for users and devices with a trip. The extension sends at most 6 USQL queries at the same time, and waits when Dynatrace answers that it is too busy. More **Hours of sessions to remember** need more time and memory.
+
+## Security
+
+- It only reads user sessions. The token needs one scope, is sent only over HTTPS, and is never sent on to another address or written to a log.
+- Values from browsers and settings cannot change a query, a metric or the links in a problem.
+- Two libraries are included: Dynatrace's own extension SDK and `certifi`. Neither had a known vulnerability on 29 December 2026.
+- It keeps the codes and times of reported cases in a file that only its own user can read. It holds no names.
+
 ## Limits
 
 - A case appears only after both sessions have closed, usually 30 minutes after the last click.
@@ -136,7 +158,7 @@ A new setting must be optional (`"nullable": true`, without a default). Dynatrac
 ```bash
 pip install -e '.[dev]'
 python -m pytest tests                      # rules, reading, restarts and outages
-dt-sdk gencerts -o ~/impossible-travel-keys # once, and keep the keys out of the repository
+dt-sdk gencerts -o ~/impossible-travel-keys # once. Keep the keys safe and out of the repository: customers trust only this certificate
 ./build.sh ~/impossible-travel-keys         # writes the signed package to dist/
 ```
 

@@ -7,13 +7,14 @@ its address carries an error, or when the login page came back after itself.
 import hashlib
 import math
 import re
+import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .detect import Session
 from .places import PlaceIndex
-from .usql import MINUTE, Table, UsqlClient, _text, _time, to_session
+from .usql import MINUTE, Table, UsqlClient, _text, _time, among, to_session
 
 PAGE_WORDS = ("login", "logon", "/log-in", "/signin", "/sign-in", "/sign_in")
 ERROR_WORDS = ("fail", "error", "invalid", "denied", "incorrect")
@@ -21,6 +22,7 @@ ERROR_WORDS = ("fail", "error", "invalid", "denied", "incorrect")
 PAGE_PATTERNS = ("*?og?n*", "*?og-?n*", "*?ign?n*", "*?ign-?n*", "*?ign_?n*")
 MOST_PATTERNS = 10  # USQL refuses 11 or more LIKE conditions with a leading wildcard
 
+LONGEST_PAGE = 200  # characters
 ONE_LOAD_MS = 1000  # the same page twice within a second is one load
 LOOKUP = 50  # sessions in one query
 MOST_LOOKUPS = 500  # sessions in one scan. The others follow in the next one
@@ -37,7 +39,7 @@ def keywords(text: str | None) -> tuple[str, ...]:
 
 def like(word: str) -> str:
     """A LIKE pattern for a word that may stand anywhere. Its own wildcards and quotes must not change the query."""
-    return "*" + re.sub(r"([\\%*?])", r"\\\1", re.sub(r'["\x00-\x1f]', "", word)) + "*"
+    return "%" + re.sub(r"([\\%*?])", r"\\\1", re.sub(r'["\x00-\x1f]', "", word)) + "%"
 
 
 @dataclass
@@ -68,12 +70,12 @@ def _has(text: str, words: tuple[str, ...]) -> bool:
 def page_of(url: str) -> str:
     """The address without its query, which can hold personal data."""
     try:
-        return urlsplit(url).path or "/"
+        return urlsplit(url).path[:LONGEST_PAGE] or "/"
     except ValueError:
         return "/"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Load:
     at: int
     page: str
@@ -145,7 +147,8 @@ class LoginWatch:
         patterns = rules.patterns()
         self._tables = [
             Table("useraction", f"{_LOAD}, {_SESSION}", f"{_LOAD}, {_SESSION}, {_MORE}",
-                  'usersession.userType = "REAL_USER" AND (' + " OR ".join(f'targetUrl LIKE "{p}"' for p in patterns[i : i + MOST_PATTERNS]) + ")")
+                  'usersession.userType = "REAL_USER" AND (' + " OR ".join(f'targetUrl LIKE "{p}"' for p in patterns[i : i + MOST_PATTERNS]) + ")",
+                  "usersession.endTime")
             for i in range(0, len(patterns), MOST_PATTERNS)
         ]  # fmt: skip
         self.start()
@@ -154,24 +157,24 @@ class LoginWatch:
         self.rows = self.looked_up = self.waiting = 0
         self.pages: Counter[tuple[str, bool]] = Counter()
 
-    def _loads(self, rows: list[dict]) -> list[Load]:
-        found = []
-        for r in rows:
-            at, url = _time(r.get("startTime")), _text(r.get("targetUrl"))
-            if at is None or not url or (_text(r.get("type")) or "").lower() != "load":
-                continue
-            try:
-                error = self.rules.is_error(url)
-                if not self.rules.is_page(url) and not (error and self.rules.error_words):
-                    error = None  # another page
-            except ValueError:
-                continue  # not an address
-            # A page that is not a login page only separates two login pages, so its address is not kept.
-            page = "" if error is None else page_of(url)
-            found.append(Load(at, page, _text(r.get("application")) or "Unnamed application", bool(error)))
-        found.sort(key=lambda x: (x.at, not x.failed))
+    def _load(self, r: dict) -> Load | None:
+        at, url = _time(r.get("startTime")), _text(r.get("targetUrl"))
+        if at is None or not url or (_text(r.get("type")) or "").lower() != "load":
+            return None
+        try:
+            error = self.rules.is_error(url)
+            if not self.rules.is_page(url) and not (error and self.rules.error_words):
+                error = None  # another page
+        except ValueError:
+            return None  # not an address
+        # A page that is not a login page only separates two login pages, so its address is not kept.
+        page = "" if error is None else sys.intern(page_of(url))
+        return Load(at, page, _text(r.get("application")) or "Unnamed application", bool(error))
+
+    @staticmethod
+    def _once(found: list[Load]) -> list[Load]:
         once: list[Load] = []
-        for x in found:
+        for x in sorted(found, key=lambda x: (x.at, not x.failed)):
             if once and x.at - once[-1].at < ONE_LOAD_MS and (x.page, x.application) == (once[-1].page, once[-1].application):
                 if x.failed and not once[-1].failed:
                     once[-1] = x
@@ -182,21 +185,29 @@ class LoginWatch:
     def read(self, now: int) -> None:
         """Reads the login page loads of sessions that have closed since the last run that worked."""
         oldest = now - self._memory
-        start = (oldest if self._last_run is None else max(self._last_run - self._overlap, oldest)) - self._longest_session
-        by_session: dict[tuple, list[dict]] = defaultdict(list)
+        since = oldest if self._last_run is None else max(self._last_run - self._overlap, oldest)
+        by_session: dict[tuple, list[Load]] = defaultdict(list)
+        details: dict[tuple, Session] = {}
         for table in self._tables:
-            for r in self._client.rows(start, now, table):
+            for r in self._client.rows(since - self._longest_session, now, table, since):
                 self.rows += 1
-                by_session[_text(r.get("usersession.userSessionId")), _time(r.get("usersession.startTime"))].append(r)
-        for key, rows in by_session.items():
-            if None in key:
-                continue
-            loads = [x for x in self._loads(rows) if x.page]
+                key = _text(r.get("usersession.userSessionId")), _time(r.get("usersession.startTime"))
+                load = self._load(r)
+                if None in key or not load or not load.page:
+                    continue
+                by_session[key].append(load)
+                # Most sessions open the login page once. Their details are never needed.
+                if key not in details and (load.failed or len(by_session[key]) > 1):
+                    details[key] = self._session(r)
+        for key, found in by_session.items():
+            loads = self._once(found)
             for x in loads:
                 self.pages[x.page, x.failed] += 1
-            visit = Visit(self._session(rows[0]), loads)
+            if key not in details:
+                continue
+            visit = Visit(details[key], loads)
             if not visit.marked() and not visit.candidates():
-                continue  # one ordinary visit to the login page
+                continue  # ordinary visits to the login page
             known = self._visits.get(key)
             if known and known.loads == loads:
                 known.session = visit.session
@@ -212,19 +223,19 @@ class LoginWatch:
 
     def _look_up(self, visits: list[Visit], now: int) -> None:
         """Reads every page of these sessions, because another page between two login pages means that the login had worked."""
-        visits = [v for v in visits if v.unclear() and re.fullmatch(r"[\w-]+", v.session.id)]
+        visits = [v for v in visits if v.unclear()]
         room = max(0, MOST_LOOKUPS - self.looked_up)
         self.waiting += len(visits[room:])
         for i in range(0, len(visits[:room]), LOOKUP):
             batch = visits[:room][i : i + LOOKUP]
-            names = ", ".join(f'"{x}"' for x in sorted({v.session.id for v in batch}))
-            table = Table("useraction", _LOAD, _LOAD, f"usersession.userSessionId IN ({names})")
             start = min(v.session.first_seen for v in batch) - MINUTE
-            rows = defaultdict(list)
-            for r in self._client.rows(start, now, table):
-                rows[_text(r.get("usersession.userSessionId"))].append(r)
+            found = defaultdict(list)
+            for condition in among("usersession.userSessionId", sorted({v.session.id for v in batch})):
+                for r in self._client.rows(start, now, Table("useraction", _LOAD, _LOAD, condition)):
+                    if load := self._load(r):
+                        found[_text(r.get("usersession.userSessionId"))].append(load)
             for v in batch:
-                every = self._loads(rows[v.session.id])
+                every = self._once(found[v.session.id])
                 times = {b.at for a, b in zip(every, every[1:]) if b.page and (a.page, a.application) == (b.page, b.application)}
                 v.repeats = [x for x in v.candidates() if x.at in times]
             self.looked_up += len(batch)

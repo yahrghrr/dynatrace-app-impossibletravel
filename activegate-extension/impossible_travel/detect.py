@@ -42,7 +42,7 @@ class Settings:
     excluded_users: list[str] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class Session:
     id: str
     user: str | None
@@ -61,6 +61,7 @@ class Session:
     ip: str | None = None
     tampered: bool = False
     country_name: str | None = None  # as RUM shows it, for people
+    user_id: str | None = None  # as RUM shows it, for queries
 
     @property
     def place(self) -> str:
@@ -161,7 +162,22 @@ def detect(
     rejected: Callable | None = None,
     failures: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[Case]:
-    """Takes the time and session of each user's failed logins. Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
+    """Takes the time and session of each user's failed logins. For rejected, see find_trips."""
+    return score_trips(find_trips(sessions, settings, rejected), history, users_by_ip, settings, failures)
+
+
+@dataclass
+class Trips:
+    pairs: list[tuple]
+    first_use: dict[tuple, int]  # of a device by a user
+
+    def subjects(self) -> set[tuple[str | None, str | None]]:
+        """User and device whose history matters."""
+        return {(b.user, None if b.user else b.device) for _, b, *_ in self.pairs}
+
+
+def find_trips(sessions: list[Session], settings: Settings, rejected: Callable | None = None) -> Trips:
+    """Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
     excluded = {u.strip().lower() for u in settings.excluded_users}
     located = [s for s in sorted(sessions, key=lambda s: s.first_seen) if s.lat is not None and not (s.user and s.user.lower() in excluded)]
 
@@ -199,11 +215,17 @@ def detect(
                     elif rejected:
                         rejected("too_near" if least < settings.min_distance_km else "slow_enough", a, b, distance, gap, speed)
 
+    return Trips(list(pairs.values()), first_use)
+
+
+def score_trips(
+    trips: Trips, history: dict[str, History], users_by_ip: dict[str, int], settings: Settings, failures: dict[str, list[tuple[int, str]]] | None = None
+) -> list[Case]:
     cases: dict[str, Case] = {}
-    for a, b, distance, gap, speed, ratio in pairs.values():
+    for a, b, distance, gap, speed, ratio in trips.pairs:
         rule = "device" if a.device and a.device == b.device else "account"
         past = history.get(b.user or b.device or "")
-        evidence = _evidence(rule, a, b, past, users_by_ip, first_use, settings, failures or {})
+        evidence = _evidence(rule, a, b, past, users_by_ip, trips.first_use, settings, failures or {})
         from_speed = speed_points(ratio)
         risk = max(0, min(100, from_speed + sum(EVIDENCE[e][0] for e in evidence)))
         identity = 1 if a.user or b.user else 0.6

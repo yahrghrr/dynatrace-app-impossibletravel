@@ -1692,7 +1692,7 @@
       "tileFilter": {},
       "isAutoRefreshDisabled": false,
       "customName": "Login page visits (change *ogin* to your Login Keyword)",
-      "query": "SELECT startTime, usersession.userId, usersession.internalUserId, usersession.country, usersession.city, usersession.ip, usersession.isp, usersession.browserFamily, usersession.osFamily, usersession.userSessionId, targetUrl FROM useraction WHERE usersession.userType = \"REAL_USER\" AND type = \"Load\" AND targetUrl LIKE \"*ogin*\" ORDER BY startTime DESC LIMIT 100",
+      "query": "SELECT startTime, targetUrl, usersession.userId, usersession.internalUserId, usersession.city, usersession.country, usersession.ip, usersession.isp, usersession.browserFamily FROM useraction WHERE usersession.userType = \"REAL_USER\" AND type = \"Load\" AND targetUrl LIKE \"*ogin*\" ORDER BY startTime DESC LIMIT 100",
       "type": "TABLE",
       "limit": 100
     },

@@ -128,7 +128,8 @@ def login_title(f: FailedLogins, show_user: bool) -> str:
 
 
 def _how(f: FailedLogins) -> str:
-    return ", ".join(t for n, t in ((f.by_error, f"{f.by_error} with an error in the address"), (f.by_repeat, f"{f.by_repeat} where the login page came back")) if n)
+    ways = ((f.by_error, "with an error in the address"), (f.by_repeat, "where the login page came back"))
+    return ", ".join(f"{n} {way}" for n, way in ways if n)
 
 
 def _others(f: FailedLogins, show_user: bool) -> str:

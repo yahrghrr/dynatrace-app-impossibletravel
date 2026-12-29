@@ -116,7 +116,7 @@ def test_login_keyword_fills_the_query(fake, places):
     m = monitor(fake, places, page_words=keywords("/other, /account/enter"))
     scan(m, fake, 60)
     assert [f.attempts for f in m.failed] == [5]
-    assert any('(targetUrl LIKE "*/other*" OR targetUrl LIKE "*/account/enter*")' in r["query"] for r in fake.requests)
+    assert any('(targetUrl LIKE "%/other%" OR targetUrl LIKE "%/account/enter%")' in r["query"] for r in fake.requests)
 
 
 def test_failed_login_keyword_decides_alone(fake, places):
@@ -133,7 +133,7 @@ def test_failed_login_keyword_decides_alone(fake, places):
 
 def test_keywords_cannot_change_the_query(fake, places):
     assert keywords(" a , ,b,a") == ("a", "b") and keywords(None) == ()
-    assert like('x" OR y?*%\\') == r"*x OR y\?\*\%\\*"
+    assert like('x" OR y?*%\\') == r"%x OR y\?\*\%\\%"
     scan(monitor(fake, places, page_words=tuple(f"word{i}" for i in range(25))), fake, 60)  # the stand-in checks the most LIKE conditions
 
 

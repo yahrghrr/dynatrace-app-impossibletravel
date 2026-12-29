@@ -222,7 +222,7 @@
         },
         "loginKeyword": {
           "displayName": "Failed logins: Login Keyword",
-          "description": "Part of the login page address, such as /account/enter. Fills LIKE \"*keyword*\", so letter case must match. Separate several with commas. Empty: login, logon, signin and similar",
+          "description": "Part of the login page address, such as /account/enter. Fills LIKE \"%keyword%\" in the query, so letter case must match. Separate several with commas. Empty: login, logon, signin and similar",
           "type": "text",
           "nullable": true,
           "constraints": [
