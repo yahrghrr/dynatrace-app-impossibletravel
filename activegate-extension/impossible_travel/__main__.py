@@ -24,7 +24,9 @@ def _failed(e: UsqlError) -> Status:
 class ImpossibleTravel(Extension):
     def initialize(self):
         config = self.activation_config["endpoints"][0]
+        # Settings added after 0.2.0 are optional, and empty in a configuration that was saved before.
         scan_minutes = int(config.get("scanMinutes") or 5)
+        alerts = config.get("alerts") or "once"
         self.show_users = bool(config.get("showUserIds", True))
 
         def state(name: str):
@@ -32,9 +34,9 @@ class ImpossibleTravel(Extension):
             return state_path(tempfile.gettempdir(), name, f"{config['url']}|{self.show_users}", self.monitoring_config_id or "")
 
         self.alerts = Alerts(
-            enabled=bool(config.get("sendAlerts", True)),
+            enabled=alerts != "off",
             from_risk=int(config.get("alertFromRisk", 60)),
-            every_scan=bool(config.get("alertEveryScan", False)),
+            every_scan=alerts == "every_scan",
             scan_minutes=scan_minutes,
             state=state("alerts"),
         )

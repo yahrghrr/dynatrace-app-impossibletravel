@@ -232,4 +232,8 @@ def test_the_settings_form_offers_what_the_code_reads():
     code = (folder / "impossible_travel" / "__main__.py").read_text("utf-8")
     assert set(form) | {"endpoints"} == set(re.findall(r"""config(?:\.get\(|\[)['"](\w+)['"]""", code))
     assert all(("default" in p) != p["nullable"] for p in form.values())  # Dynatrace refuses a default on an optional setting
-    assert form["scanMinutes"]["default"] in [i["value"] for i in schema["enums"]["scanMinutes"]["items"]]
+    # Dynatrace does not fill in new settings when it updates a saved configuration. A new one that is required blocks the update.
+    required = {"url", "token", "memoryHours", "historyDays", "maxSpeedKmh", "minDistanceKm", "alertFromRisk", "showUserIds"}
+    assert {k for k, p in form.items() if not p["nullable"]} == required | {"knownExits", "excludedUsers"}
+    choices = {name: [i["value"] for i in e["items"]] for name, e in schema["enums"].items()}
+    assert choices == {"scanMinutes": ["5", "15", "30", "60"], "alerts": ["once", "every_scan", "off"]}

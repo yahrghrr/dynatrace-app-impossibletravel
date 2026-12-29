@@ -22,6 +22,25 @@
           "displayName": "60 minutes"
         }
       ]
+    },
+    "alerts": {
+      "type": "enum",
+      "displayName": "Alerts",
+      "description": "",
+      "items": [
+        {
+          "value": "once",
+          "displayName": "Once for each trip"
+        },
+        {
+          "value": "every_scan",
+          "displayName": "On every scan"
+        },
+        {
+          "value": "off",
+          "displayName": "Off"
+        }
+      ]
     }
   },
   "types": {
@@ -62,12 +81,11 @@
         },
         "scanMinutes": {
           "displayName": "Scan interval",
-          "description": "How often finished sessions are read. A longer interval misses nothing, but reports later",
+          "description": "Empty: 5 minutes. A longer interval misses nothing, but reports later",
           "type": {
             "$ref": "#/enums/scanMinutes"
           },
-          "nullable": false,
-          "default": "5",
+          "nullable": true,
           "maxObjects": 1
         },
         "memoryHours": {
@@ -130,26 +148,14 @@
           ],
           "maxObjects": 1
         },
-        "sendAlerts": {
-          "displayName": "Send alerts",
-          "description": "Off: no problems are opened. Logs and metrics are still sent",
-          "type": "boolean",
-          "nullable": false,
-          "default": true,
+        "alerts": {
+          "displayName": "Alerts",
+          "description": "Empty: once for each trip, and again only if its risk rises. On every scan: the problem stays open while the trip is remembered. Off: no problems are opened. Logs and metrics are always sent",
+          "type": {
+            "$ref": "#/enums/alerts"
+          },
+          "nullable": true,
           "maxObjects": 1
-        },
-        "alertEveryScan": {
-          "displayName": "Send alerts on every scan",
-          "description": "Off: one alert for each trip, and another only if its risk rises. On: the alert is repeated on every scan, so the problem stays open while the trip is remembered",
-          "type": "boolean",
-          "nullable": false,
-          "default": false,
-          "maxObjects": 1,
-          "precondition": {
-            "type": "EQUALS",
-            "property": "sendAlerts",
-            "expectedValue": true
-          }
         },
         "alertFromRisk": {
           "displayName": "Alert from this risk score",

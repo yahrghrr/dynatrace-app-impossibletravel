@@ -1,6 +1,6 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.3.0 adds the scan and alert settings and has passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
+> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.3 adds the scan and alert settings and has passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
 
 This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes by default, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
@@ -26,8 +26,7 @@ User IDs are written in full, so everyone who can read these problems, logs and 
 | Setting | Choices | Default |
 |---|---|---|
 | Scan interval | 5, 15, 30 or 60 minutes. A longer interval misses nothing, but reports later | 5 minutes |
-| Send alerts | Off opens no problems. Logs and metrics are still sent | On |
-| Send alerts on every scan | Off: one alert for each trip, and another only if its risk rises. On: the alert is repeated on every scan | Off |
+| Alerts | Once for each trip, and again only if its risk rises. On every scan. Off, which opens no problems. Logs and metrics are always sent | Once for each trip |
 | Alert from this risk score | 0 to 100 | 60 |
 
 A repeated alert keeps the same problem open while the trip is remembered. It normally does not open a new problem each time. The 100 riskiest trips are repeated. Each case is logged once, whatever these settings say.
@@ -49,7 +48,7 @@ A repeated alert keeps the same problem open while the trip is remembered. It no
 
 If the status says **checking signature failed**, `root.pem` is missing on the ActiveGate, or `dtuserag` cannot read it. Correct step 2 and restart the `extensionsmodule` service. Dynatrace then tries again by itself within a few minutes.
 
-To update, upload the new zip and activate that version. The certificate and the configuration stay as they are. Open cases are then reported once more if the new version has new fields.
+To update, upload the new zip and activate that version. The certificate stays as it is. In **Monitoring configurations**, choose **Update** to move a saved configuration to the new version. Open cases are then reported once more if the new version has new fields.
 
 The status of the configuration shows how many sessions were read, how many have a user, and how many cases were found.
 
@@ -67,6 +66,8 @@ It shows current and new trips, a table of trips by user, trips by destination c
 - A session has one location in RUM Classic, so a jump inside one session cannot be seen.
 
 ## Develop
+
+A new setting must be optional (`"nullable": true`, without a default). Dynatrace leaves new settings empty when it updates a saved configuration, and refuses the update if one is required.
 
 ```bash
 pip install -e '.[dev]'
