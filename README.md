@@ -470,7 +470,7 @@ Demo mode lets someone explore the whole app without RUM, logs or special permis
 
 Until then, a log source needs a location in its records, or in another table that the location query can reach.
 
-**Dynatrace Managed.** A smaller version for Managed clusters, which have no AppEngine or Grail, is planned in [docs/managed-plan.md](docs/managed-plan.md).
+**Dynatrace Managed.** A smaller version for Managed clusters, which have no AppEngine or Grail, is planned in [docs/managed-plan.md](docs/managed-plan.md). A first test version of the ActiveGate option is in [activegate-extension](activegate-extension/README.md).
 
 **More signals.** The planned rows under [Use cases](#use-cases).
 

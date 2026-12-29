@@ -1,0 +1,13 @@
+# Copied from the app when the package is built
+/impossible_travel/places.tsv
+# Local test settings and signing keys must never be committed
+/activation.json
+/secrets.json
+*.pem
+*.key
+/dist
+/build
+/extension/lib
+*.egg-info
+__pycache__
+.venv
