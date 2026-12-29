@@ -41,6 +41,21 @@
           "displayName": "Off"
         }
       ]
+    },
+    "diagnostics": {
+      "type": "enum",
+      "displayName": "Send diagnostics to Dynatrace",
+      "description": "",
+      "items": [
+        {
+          "value": "off",
+          "displayName": "Off"
+        },
+        {
+          "value": "on",
+          "displayName": "On"
+        }
+      ]
     }
   },
   "types": {
@@ -217,6 +232,29 @@
           "default": [],
           "minObjects": 0,
           "maxObjects": 100
+        },
+        "diagnostics": {
+          "displayName": "Send diagnostics to Dynatrace",
+          "description": "On: each scan also sends log records with log.source=\"impossible-travel-diagnostics\". They hold no user IDs, IP addresses or token. The same lines are always in the extension's log on the ActiveGate",
+          "type": {
+            "$ref": "#/enums/diagnostics"
+          },
+          "nullable": true,
+          "maxObjects": 1
+        },
+        "traceUser": {
+          "displayName": "User ID to trace",
+          "description": "For troubleshooting. Diagnostics then list every finished session of this user, and why two of them were or were not a trip. The ID itself is not written",
+          "type": "text",
+          "nullable": true,
+          "constraints": [
+            {
+              "type": "LENGTH",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          ],
+          "maxObjects": 1
         }
       }
     },

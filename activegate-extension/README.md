@@ -1,6 +1,6 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.3 adds the scan and alert settings and has passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
+> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.4 adds the scan and alert settings and the diagnostics, and has passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
 
 This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes by default, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
@@ -57,6 +57,32 @@ The status of the configuration shows how many sessions were read, how many have
 [`dashboard/impossible-travel-managed.json`](dashboard/impossible-travel-managed.json) is a classic dashboard. In Dynatrace Managed, open **Dashboards**, choose **Import dashboard** and select the file. It does not work in the new Dashboards app of Dynatrace SaaS.
 
 It shows current and new trips, a table of trips by user, trips by destination country, and two USQL tables. It needs only the metrics and RUM data, not Log Monitoring. The USQL tables always show full user IDs. To add a list of log records, add a **Log query table** tile with the query `log.source="impossible-travel"`.
+
+## Troubleshooting
+
+Each scan writes diagnostics that say what was read, which sessions could not be used, and which pairs of sessions were or were not a trip, with the reason. Every line starts with `IMPOSSIBLE-TRAVEL-DIAGNOSTICS`. They are meant to be sent to whoever supports the extension.
+
+**What they hold.** Counts, settings, versions, error codes, cities, times to the minute, and for a traced user also the browser and system. **What they do not hold.** User IDs, device and session IDs, IP addresses, provider names, the environment address or the token. A user gets a code such as `user-1a2b3c4d`, which changes at every restart. Cities and times can still point to a person, so ask the customer before you take the file out.
+
+**Get them from Dynatrace.** Set **Send diagnostics to Dynatrace** to On. After the next scan, open the log viewer, search for `log.source="impossible-travel-diagnostics"` and download the result. This needs Log Monitoring. Switch it off afterwards.
+
+**Get them from the ActiveGate.** The lines are always in the extension's own log. On Linux:
+
+```bash
+sudo grep -rh IMPOSSIBLE-TRAVEL-DIAGNOSTICS /var/lib/dynatrace/remotepluginmodule/log/extensions/ > diagnostics.txt
+```
+
+If the extension does not start or writes nothing, use an [ActiveGate support archive](https://docs.dynatrace.com/latest/ingest/dynatrace-activegate/activegate-diagnostics) instead. That archive holds much more about the customer, so treat it as confidential.
+
+**A trip is missing.** Enter the user in **User ID to trace**. After the next scan, the diagnostics list each finished session of that user and give the reason for each pair:
+
+| Reason | Meaning |
+|---|---|
+| `slow_enough` | The trip is possible at the maximum speed in the settings |
+| `too_near` | The places are closer than the minimum distance |
+| `same_place` | Both sessions are in the same city |
+
+Each session also says whether its city was found. If there is no session at all, it may still be open.
 
 ## Limits
 

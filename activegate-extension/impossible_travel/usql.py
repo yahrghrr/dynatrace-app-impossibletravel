@@ -21,9 +21,10 @@ FULL = BASIC + ", isp, ip, browserFamily, osFamily, rootedOrJailbroken, useracti
 
 
 class UsqlError(Exception):
-    def __init__(self, message: str, code: int = 0):
+    def __init__(self, message: str, code: int = 0, answer: str = ""):
         super().__init__(message)
         self.code = code
+        self.answer = answer  # what Dynatrace wrote, for diagnostics only
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -54,6 +55,14 @@ def _time(value) -> int | None:
     return int((at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp() * 1000)
 
 
+def why_unusable(row: dict) -> str:
+    if not _text(row.get("userSessionId")):
+        return "no_session_id"
+    if _time(row.get("startTime")) is None:
+        return "no_start_time"
+    return "unknown_country" if _text(row.get("country")) else "no_country"
+
+
 def to_session(row: dict, places: PlaceIndex) -> Session | None:
     session_id, start, end = _text(row.get("userSessionId")), _time(row.get("startTime")), _time(row.get("endTime"))
     country = country_code(_text(row.get("country")))
@@ -72,6 +81,13 @@ def to_session(row: dict, places: PlaceIndex) -> Session | None:
     )  # fmt: skip
 
 
+def _read_error(e: urllib.error.HTTPError) -> str:
+    try:
+        return e.read(2000).decode(errors="replace")
+    except OSError:
+        return ""
+
+
 class UsqlClient:
     def __init__(self, url: str, token: str):
         url = url.strip().rstrip("/")
@@ -83,6 +99,7 @@ class UsqlClient:
         self._url = url + "/api/v1/userSessionQueryLanguage/table"
         self._token = token.strip()
         self._columns = FULL
+        self.requests = self.splits = 0
         context = ssl.create_default_context()  # certificates trusted by the host, such as a company's own
         context.load_verify_locations(certifi.where())
         self._open = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context)).open
@@ -92,6 +109,7 @@ class UsqlClient:
         return self._columns == BASIC
 
     def _request(self, start: int, end: int, limit: int) -> dict:
+        self.requests += 1
         query = f'SELECT {self._columns} FROM usersession WHERE userType = "REAL_USER" LIMIT {limit}'
         params = urllib.parse.urlencode({"query": query, "startTimestamp": start, "endTimestamp": end})
         request = urllib.request.Request(f"{self._url}?{params}", headers={"Authorization": f"Api-Token {self._token}"})  # noqa: S310
@@ -100,7 +118,7 @@ class UsqlClient:
                 return json.load(response)
         except urllib.error.HTTPError as e:
             hint = {401: "the token is not valid", 403: "the token needs the scope DTAQLAccess"}.get(e.code, "request refused")
-            raise UsqlError(f"USQL answered {e.code}: {hint}", e.code) from None
+            raise UsqlError(f"USQL answered {e.code}: {hint}", e.code, _read_error(e)) from None
         except (OSError, ValueError) as e:
             raise UsqlError(f"USQL is not reachable: {e}") from None
 
@@ -122,6 +140,7 @@ class UsqlClient:
         table = self._table(start, end)
         values = table.get("values") or []
         if (len(values) >= ROW_LIMIT or (table.get("extrapolationLevel") or 1) > 1) and end - start > MINUTE:
+            self.splits += 1
             middle = (start + end) // 2
             return self.rows(start, middle) + self.rows(middle, end)
         # A missing column name would shift every value, so the names in the answer decide.

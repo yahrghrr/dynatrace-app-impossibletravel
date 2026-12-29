@@ -7,6 +7,7 @@ location, so the session rule cannot apply. tests/parity.json holds results of t
 import hashlib
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from .geo import haversine_km
@@ -142,7 +143,10 @@ def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_
     return [e for e in EVIDENCE if e in found]
 
 
-def detect(sessions: list[Session], history: dict[str, History], users_by_ip: dict[str, int], settings: Settings) -> list[Case]:
+def detect(
+    sessions: list[Session], history: dict[str, History], users_by_ip: dict[str, int], settings: Settings, rejected: Callable | None = None
+) -> list[Case]:
+    """Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
     excluded = {u.strip().lower() for u in settings.excluded_users}
     located = [s for s in sorted(sessions, key=lambda s: s.first_seen) if s.lat is not None and not (s.user and s.user.lower() in excluded)]
 
@@ -164,7 +168,11 @@ def detect(sessions: list[Session], history: dict[str, History], users_by_ip: di
                     # The next one always, and later ones only while they overlap this session.
                     if j != group[n + 1][0] and b.first_seen > a.last_seen:
                         break
-                    if (i, j) in pairs or a.place == b.place:
+                    if (i, j) in pairs:
+                        continue
+                    if a.place == b.place:
+                        if rejected:
+                            rejected("same_place", a, b, 0, max(0, (b.first_seen - a.last_seen) / MINUTE), None)
                         continue
                     distance = haversine_km(a, b)
                     least = max(0, distance - 2 * RADIUS_KM)
@@ -173,6 +181,8 @@ def detect(sessions: list[Session], history: dict[str, History], users_by_ip: di
                     ratio = math.inf if speed is None else speed / settings.max_speed_kmh
                     if least >= settings.min_distance_km and ratio >= 1:
                         pairs[i, j] = (a, b, distance, gap, speed, ratio)
+                    elif rejected:
+                        rejected("too_near" if least < settings.min_distance_km else "slow_enough", a, b, distance, gap, speed)
 
     cases: dict[str, Case] = {}
     for a, b, distance, gap, speed, ratio in pairs.values():

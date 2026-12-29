@@ -7,8 +7,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from .detect import Case, History, Session, Settings, detect
+from .diagnostics import Diagnostics
 from .places import PlaceIndex
-from .usql import MINUTE, UsqlClient, to_session
+from .usql import MINUTE, UsqlClient, to_session, why_unusable
 
 HOUR = 60 * MINUTE
 LONGEST_SESSION = 6 * HOUR
@@ -69,12 +70,19 @@ class Alerts:
         keys = {c.key for c in fresh}
         return fresh + [c for c in risky if c.key not in keys][: max(0, MOST_REPEATS - len(fresh))]
 
+    def state_of(self, case: Case, sent: list[Case]) -> str:
+        if not self._enabled:
+            return "off"
+        if case.risk < self._from_risk:
+            return "below_risk_score"
+        return "sent" if any(c.key == case.key for c in sent) else "already_sent"
+
     def sent(self, cases: list[Case], now: int, keep: int) -> None:
         self._sent.add(cases, now, keep)
 
 
 class Monitor:
-    def __init__(self, client: UsqlClient, places: PlaceIndex, settings: Settings, memory_hours: int, history_days: int, state: Path | None):
+    def __init__(self, client: UsqlClient, places: PlaceIndex, settings: Settings, memory_hours: int, history_days: int, state: Path | None, diagnostics: Diagnostics | None = None):
         self._client = client
         self._places = places
         self._settings = settings
@@ -85,10 +93,18 @@ class Monitor:
         self._reported = ReportedCases(state)
         self._last_run: int | None = None
         self.unusable = 0
+        self._rows = 0
+        self._diagnostics = diagnostics or Diagnostics({})
 
     def _read(self, start: int, end: int) -> list[Session]:
         rows = self._client.rows(start, end)
-        sessions = [s for s in (to_session(r, self._places) for r in rows) if s]
+        self._rows += len(rows)
+        sessions = []
+        for r in rows:
+            if s := to_session(r, self._places):
+                sessions.append(s)
+            else:
+                self._diagnostics.unusable(why_unusable(r), str(r.get("country")), str(r.get("userId")))
         self.unusable = len(rows) - len(sessions)
         return sessions
 
@@ -110,6 +126,7 @@ class Monitor:
 
     def run(self, now: int) -> tuple[list[Case], list[Case]]:
         """Reads what is new. Returns all current cases, and those that were not reported before."""
+        self._rows = self._client.requests = self._client.splits = 0
         oldest = now - self.memory
         if self._last_run is None:
             self._load_history(oldest)
@@ -126,12 +143,21 @@ class Monitor:
         for s in self._sessions.values():
             if s.ip and s.user:
                 users[s.ip].add(s.user)
-        cases = detect(list(self._sessions.values()), self._history, {ip: len(u) for ip, u in users.items()}, self._settings)
+        cases = detect(list(self._sessions.values()), self._history, {ip: len(u) for ip, u in users.items()}, self._settings, self._diagnostics.pair)
         self._last_run = now
         return cases, [c for c in cases if self._reported.is_new(c)]
 
     def reported(self, cases: list[Case], now: int) -> None:
         self._reported.add(cases, now, self.memory)
+
+    def reads(self, now: int) -> dict:
+        return {
+            "rows": self._rows, "requests": self._client.requests, "splits": self._client.splits, "reduced_columns": self._client.reduced,
+            "minutes_since_last_good_scan": self._last_run and (now - self._last_run) // MINUTE,
+        }  # fmt: skip
+
+    def sessions(self) -> list[Session]:
+        return list(self._sessions.values())
 
     def session_counts(self) -> dict[str, int]:
         s = self._sessions.values()

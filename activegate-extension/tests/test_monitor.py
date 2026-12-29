@@ -236,4 +236,4 @@ def test_the_settings_form_offers_what_the_code_reads():
     required = {"url", "token", "memoryHours", "historyDays", "maxSpeedKmh", "minDistanceKm", "alertFromRisk", "showUserIds"}
     assert {k for k, p in form.items() if not p["nullable"]} == required | {"knownExits", "excludedUsers"}
     choices = {name: [i["value"] for i in e["items"]] for name, e in schema["enums"].items()}
-    assert choices == {"scanMinutes": ["5", "15", "30", "60"], "alerts": ["once", "every_scan", "off"]}
+    assert choices == {"scanMinutes": ["5", "15", "30", "60"], "alerts": ["once", "every_scan", "off"], "diagnostics": ["off", "on"]}

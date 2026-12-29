@@ -5,6 +5,7 @@ from datetime import timedelta
 from dynatrace_extension import DtEventType, Extension, MetricType, Status, StatusValue
 
 from .detect import Settings
+from .diagnostics import Diagnostics
 from .monitor import Alerts, Monitor, state_path
 from .output import BANDS, KEY, description, fields, gauges, title
 from .places import PlaceIndex
@@ -40,18 +41,33 @@ class ImpossibleTravel(Extension):
             scan_minutes=scan_minutes,
             state=state("alerts"),
         )
+        settings = Settings(
+            max_speed_kmh=int(config.get("maxSpeedKmh", 900)),
+            min_distance_km=int(config.get("minDistanceKm", 300)),
+            known_exits=list(config.get("knownExits") or []),
+            excluded_users=list(config.get("excludedUsers") or []),
+        )
+        memory_hours, history_days = int(config.get("memoryHours", 24)), int(config.get("historyDays", 7))
+        self.excluded = {u.strip().lower() for u in settings.excluded_users}
+        self.send_diagnostics = config.get("diagnostics") == "on"
+        self.diagnostics = Diagnostics(
+            {
+                "scan_minutes": scan_minutes, "memory_hours": memory_hours, "history_days": history_days, "max_speed_kmh": settings.max_speed_kmh,
+                "min_distance_km": settings.min_distance_km, "alerts": alerts, "alert_from_risk": int(config.get("alertFromRisk", 60)),
+                "show_user_ids": self.show_users, "known_exits": len(settings.known_exits), "excluded_users": len(self.excluded),
+            },
+            config.get("traceUser"),
+            address=config["url"],
+            token=config["token"],
+        )  # fmt: skip
         self.monitor = Monitor(
             UsqlClient(config["url"], config["token"]),
             PlaceIndex(),
-            Settings(
-                max_speed_kmh=int(config.get("maxSpeedKmh", 900)),
-                min_distance_km=int(config.get("minDistanceKm", 300)),
-                known_exits=list(config.get("knownExits") or []),
-                excluded_users=list(config.get("excludedUsers") or []),
-            ),
-            memory_hours=int(config.get("memoryHours", 24)),
-            history_days=int(config.get("historyDays", 7)),
+            settings,
+            memory_hours=memory_hours,
+            history_days=history_days,
             state=state("cases"),
+            diagnostics=self.diagnostics,
         )
         self.schedule(self.check, timedelta(minutes=scan_minutes))
 
@@ -63,12 +79,26 @@ class ImpossibleTravel(Extension):
             return _failed(e)
         return Status(StatusValue.OK)
 
+    def explain(self, lines: list[str]) -> None:
+        """Always to the extension's own log on the ActiveGate, and to Dynatrace if that is switched on."""
+        for line in lines:
+            self.logger.info(line)
+            if self.send_diagnostics:
+                self.report_log_event({"content": line, "status": "info", "log.source": "impossible-travel-diagnostics"})
+
     def check(self) -> Status:
         now = _now()
+        self.diagnostics.start()
         try:
-            cases, new = self.monitor.run(now)
-        except UsqlError as e:
-            return _failed(e)
+            return self.scan(now)
+        except Exception as e:
+            self.explain(self.diagnostics.failure(now, e, self.monitor.reads(now)))
+            if isinstance(e, UsqlError):
+                return _failed(e)
+            raise
+
+    def scan(self, now: int) -> Status:
+        cases, new = self.monitor.run(now)
         for c in new:
             details = fields(c, self.show_users)
             self.report_log_event({"content": title(c, self.show_users), "status": LEVELS[c.band], "log.source": "impossible-travel", **details})
@@ -85,6 +115,11 @@ class ImpossibleTravel(Extension):
             # Dynatrace adds .count to the name of a counter unless it is there already.
             count = sum(c.band == band for c in new)
             self.report_metric(KEY + "new_cases.count", count, {"band": band}, metric_type=MetricType.DELTA)
+        self.explain(
+            self.diagnostics.report(
+                now, self.monitor.sessions(), self.monitor.reads(now), cases, lambda c: self.alerts.state_of(c, alerts), {c.key for c in new}, self.excluded
+            )
+        )
         message = f"{self.monitor.summary()}, {len(cases)} cases, {len(new)} new, {len(alerts)} alerts"
         self.logger.info(message)
         return Status(StatusValue.OK, message)
