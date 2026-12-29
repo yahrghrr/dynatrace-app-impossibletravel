@@ -1,12 +1,13 @@
 """The travel rules and scores. Same behaviour as ui/app/model/detect.ts and scoring.ts, for user sessions only.
 
-Failed logins and login logs are not read yet, so their evidence is missing here. A RUM Classic session has one
-location, so the session rule cannot apply. tests/parity.json holds results of the app that these rules must match.
+Login logs are not read, so the evidence from transactions is missing here. A RUM Classic session has one location, so the
+session rule cannot apply. tests/parity.json holds results of the app that these rules must match.
 """
 
 import hashlib
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from .geo import haversine_km
@@ -14,12 +15,14 @@ from .geo import haversine_km
 RADIUS_KM = 50  # of a point that comes from a city name
 CITY_QUALITY = 0.8
 MINUTE = 60_000
+HOUR = 60 * MINUTE
 
 # In the order in which they are listed
 EVIDENCE = {
     "unfamiliarClient": (10, "Unfamiliar client"),
     "newCountry": (10, "Country new for this user or device"),
     "newIsp": (5, "Network provider new to them"),
+    "failedLogins": (5, "Failed logins just before"),
     "tamperedClient": (5, "Rooted device or automated browser"),
     "clientChanged": (20, "Browser or system changed on one device"),
     "sameDevice": (-30, "Same device, nothing changed"),
@@ -39,7 +42,7 @@ class Settings:
     excluded_users: list[str] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(slots=True)
 class Session:
     id: str
     user: str | None
@@ -58,6 +61,7 @@ class Session:
     ip: str | None = None
     tampered: bool = False
     country_name: str | None = None  # as RUM shows it, for people
+    user_id: str | None = None  # as RUM shows it, for queries
 
     @property
     def place(self) -> str:
@@ -105,6 +109,11 @@ class Case:
         speed = self.risk_from_speed
         return ", ".join([f"Travel speed {speed:+d}"] + [f"{EVIDENCE[e][1]} {EVIDENCE[e][0]:+d}" for e in self.evidence])
 
+    @property
+    def rank(self) -> int:
+        """A higher one than before is reported again."""
+        return self.risk
+
     risk_from_speed: int = 0
 
 
@@ -116,7 +125,7 @@ def speed_points(ratio: float) -> int:
     return _round(40 + 20 * min(1, math.log2(ratio) / 3))
 
 
-def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_ip: dict[str, int], first_use: dict, s: Settings):
+def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_ip: dict[str, int], first_use: dict, s: Settings, failures: dict):
     found = set()
     if rule == "account" and past and past.devices:
         # A device is unfamiliar only if there is earlier knowledge to compare with.
@@ -127,6 +136,9 @@ def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_
         found.add("newCountry")
     if past and past.isps and any(x.isp and x.isp not in past.isps for x in (a, b)):
         found.add("newIsp")
+    # RUM adds the user to the whole session, so attempts early in the second session are also before that login.
+    if any(b.first_seen - HOUR <= at <= b.first_seen or session == b.id for at, session in failures.get(b.user, ())):
+        found.add("failedLogins")
     if a.tampered or b.tampered:
         found.add("tamperedClient")
     if rule == "device":
@@ -142,7 +154,30 @@ def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_
     return [e for e in EVIDENCE if e in found]
 
 
-def detect(sessions: list[Session], history: dict[str, History], users_by_ip: dict[str, int], settings: Settings) -> list[Case]:
+def detect(
+    sessions: list[Session],
+    history: dict[str, History],
+    users_by_ip: dict[str, int],
+    settings: Settings,
+    rejected: Callable | None = None,
+    failures: dict[str, list[tuple[int, str]]] | None = None,
+) -> list[Case]:
+    """Takes the time and session of each user's failed logins. For rejected, see find_trips."""
+    return score_trips(find_trips(sessions, settings, rejected), history, users_by_ip, settings, failures)
+
+
+@dataclass
+class Trips:
+    pairs: list[tuple]
+    first_use: dict[tuple, int]  # of a device by a user
+
+    def subjects(self) -> set[tuple[str | None, str | None]]:
+        """User and device whose history matters."""
+        return {(b.user, None if b.user else b.device) for _, b, *_ in self.pairs}
+
+
+def find_trips(sessions: list[Session], settings: Settings, rejected: Callable | None = None) -> Trips:
+    """Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
     excluded = {u.strip().lower() for u in settings.excluded_users}
     located = [s for s in sorted(sessions, key=lambda s: s.first_seen) if s.lat is not None and not (s.user and s.user.lower() in excluded)]
 
@@ -164,7 +199,11 @@ def detect(sessions: list[Session], history: dict[str, History], users_by_ip: di
                     # The next one always, and later ones only while they overlap this session.
                     if j != group[n + 1][0] and b.first_seen > a.last_seen:
                         break
-                    if (i, j) in pairs or a.place == b.place:
+                    if (i, j) in pairs:
+                        continue
+                    if a.place == b.place:
+                        if rejected:
+                            rejected("same_place", a, b, 0, max(0, (b.first_seen - a.last_seen) / MINUTE), None)
                         continue
                     distance = haversine_km(a, b)
                     least = max(0, distance - 2 * RADIUS_KM)
@@ -173,12 +212,20 @@ def detect(sessions: list[Session], history: dict[str, History], users_by_ip: di
                     ratio = math.inf if speed is None else speed / settings.max_speed_kmh
                     if least >= settings.min_distance_km and ratio >= 1:
                         pairs[i, j] = (a, b, distance, gap, speed, ratio)
+                    elif rejected:
+                        rejected("too_near" if least < settings.min_distance_km else "slow_enough", a, b, distance, gap, speed)
 
+    return Trips(list(pairs.values()), first_use)
+
+
+def score_trips(
+    trips: Trips, history: dict[str, History], users_by_ip: dict[str, int], settings: Settings, failures: dict[str, list[tuple[int, str]]] | None = None
+) -> list[Case]:
     cases: dict[str, Case] = {}
-    for a, b, distance, gap, speed, ratio in pairs.values():
+    for a, b, distance, gap, speed, ratio in trips.pairs:
         rule = "device" if a.device and a.device == b.device else "account"
         past = history.get(b.user or b.device or "")
-        evidence = _evidence(rule, a, b, past, users_by_ip, first_use, settings)
+        evidence = _evidence(rule, a, b, past, users_by_ip, trips.first_use, settings, failures or {})
         from_speed = speed_points(ratio)
         risk = max(0, min(100, from_speed + sum(EVIDENCE[e][0] for e in evidence)))
         identity = 1 if a.user or b.user else 0.6

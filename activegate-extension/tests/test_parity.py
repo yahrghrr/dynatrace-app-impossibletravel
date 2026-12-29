@@ -33,12 +33,15 @@ def test_cases_match_the_app(places, number):
         for k, h in data["history"].items()
     }
     settings = Settings(known_exits=data["settings"]["knownExits"], excluded_users=data["settings"]["excludedUsers"])
+    failures = defaultdict(list)
+    for f in data["failures"]:
+        failures[f["user"]].append((f["time"], "another session"))
     found = [
         {
             "rule": c.rule, "from": c.start.id, "to": c.end.id, "km": int(c.distance_km + 0.5), "gap": c.gap_minutes, "risk": c.risk,
             "band": c.band, "confidence": c.confidence, "occurrences": c.occurrences, "evidence": c.evidence,
         }
-        for c in detect(sessions, history, data["usersByIp"], settings)
+        for c in detect(sessions, history, data["usersByIp"], settings, failures=failures)
     ]  # fmt: skip
     assert sorted(found, key=lambda c: c["from"] + c["to"]) == data["expected"]
 

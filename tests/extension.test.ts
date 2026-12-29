@@ -44,8 +44,11 @@ function scenario(seed: number) {
   const settings = { knownExits: pick(3) ? [] : ['hosting'], excludedUsers: pick(4) ? [] : ['U2'] };
   const usersByIp = { '192.0.2.1': 25, '192.0.2.2': 3 };
 
+  // Shortly before a session starts, and apart from it, because the extension also counts attempts inside the second session.
+  const failures = Array.from({ length: pick(5) }, () => ({ user: `u${pick(3)}`, time: sessions[pick(sessions.length)].start - pick(120) * MIN }));
+
   const cases = detect({
-    activity: [], usersByIp: new Map(Object.entries(usersByIp)),
+    activity: failures.map((f) => ({ userKey: f.user, time: f.time, from: 'rum', kind: 'failed-login' })), usersByIp: new Map(Object.entries(usersByIp)),
     history: new Map(Object.entries(history).map(([k, h]): [string, History] => [k, { countries: new Set(h.countries), isps: new Set(h.isps), instances: new Set(h.devices), days: new Map(Object.entries(h.days)) }])),
     sightings: sessions.map((s): Sighting => {
       const place = { country: s.country, region: s.region, city: s.city };
@@ -58,7 +61,7 @@ function scenario(seed: number) {
     }),
   }, { ...DEFAULT_SETTINGS, ...settings });
   return {
-    sessions, history, settings, usersByIp,
+    sessions, history, settings, usersByIp, failures,
     // Cases with equal scores have no fixed order, so both sides sort by session.
     expected: cases.map((c) => ({
       rule: c.rule, from: c.from.id, to: c.to.id, km: Math.round(c.distanceKm), gap: c.gapMinutes, risk: c.risk, band: c.band, confidence: c.confidence,
