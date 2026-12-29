@@ -1,15 +1,17 @@
 """Runs the monitor against a small stand-in for the USQL API, with a clock that the tests move."""
 
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from impossible_travel import usql
-from impossible_travel.detect import Settings
-from impossible_travel.monitor import HOUR, Monitor
+from impossible_travel.detect import Case, Settings
+from impossible_travel.monitor import HOUR, MOST_REPEATS, Alerts, Monitor
 from impossible_travel.usql import MINUTE, UsqlClient, UsqlError
 
 T0 = 1_798_000_000_000
@@ -176,3 +178,58 @@ def test_forgets_old_sessions(fake, places):
     play(m, fake, 40, 45)
     m.run(T0 + 10 * MINUTE + 25 * HOUR)
     assert m.summary().startswith("0 sessions") and m._history["amy"].countries == {"MY"}
+
+
+def a_case(risk=60, key="a"):
+    return Case(key, "account", None, None, 9000, 5, None, risk, 80, [])
+
+
+def scan(alerts, cases, now=T0):
+    due = alerts.due(cases)
+    alerts.sent(due, now, 24 * HOUR)
+    return [c.key for c in due]
+
+
+def test_alerts_once_for_a_trip_unless_its_risk_rises(tmp_path):
+    alerts = Alerts(True, 60, False, 5, tmp_path / "a.json")
+    assert [scan(alerts, [a_case()]) for _ in range(3)] == [["a"], [], []]
+    assert scan(Alerts(True, 60, False, 5, tmp_path / "a.json"), [a_case()]) == []  # after a restart
+    assert scan(alerts, [a_case(75)]) == ["a"] and scan(alerts, [a_case(59, "b")]) == []
+
+
+def test_alerts_on_every_scan_while_the_trip_is_remembered():
+    alerts = Alerts(True, 60, True, 5, None)
+    assert [scan(alerts, c) for c in ([a_case()], [a_case()], [])] == [["a"], ["a"], []]
+    many = [a_case(key=str(i)) for i in range(500)]
+    assert (len(scan(alerts, many)), len(scan(alerts, many))) == (500, MOST_REPEATS)
+
+
+@pytest.mark.parametrize("minutes", [5, 15, 30, 60])
+def test_a_repeated_alert_arrives_before_the_last_one_ends(minutes):
+    assert Alerts(True, 60, True, minutes, None).timeout > minutes
+
+
+def test_alerts_that_are_switched_on_later_cover_open_trips(tmp_path):
+    for every_scan in (False, True):
+        assert scan(Alerts(False, 60, every_scan, 5, tmp_path / "a.json"), [a_case()]) == []
+    assert scan(Alerts(True, 60, False, 5, tmp_path / "a.json"), [a_case()]) == ["a"]
+
+
+def test_an_hourly_scan_finds_the_same_trips(fake, places):
+    for i in range(12):
+        fake.add(f"real{i}", f"amy{i}", f"d{i}", PJ, i * 37, i * 37 + 10)
+        fake.add(f"impostor{i}", f"amy{i}", f"e{i}", BUCHAREST, i * 37 + 45, i * 37 + 55)
+    m, found = monitor(fake, places), []
+    for minute in range(0, 600, 60):
+        found += play(m, fake, minute, minute)
+    assert len(found) == 12
+
+
+def test_the_settings_form_offers_what_the_code_reads():
+    folder = Path(__file__).parents[1]
+    schema = json.loads((folder / "extension" / "activationSchema.json").read_text("utf-8"))
+    form = schema["types"]["dynatrace.datasource.python:impossible_travel-endpoint"]["properties"]
+    code = (folder / "impossible_travel" / "__main__.py").read_text("utf-8")
+    assert set(form) | {"endpoints"} == set(re.findall(r"""config(?:\.get\(|\[)['"](\w+)['"]""", code))
+    assert all(("default" in p) != p["nullable"] for p in form.values())  # Dynatrace refuses a default on an optional setting
+    assert form["scanMinutes"]["default"] in [i["value"] for i in schema["enums"]["scanMinutes"]["items"]]

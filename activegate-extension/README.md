@@ -1,14 +1,14 @@
 # Impossible travel extension for an ActiveGate
 
-> **Status: test version.** On 28 December 2026, version 0.1.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent one log record, one problem and the metric. Version 0.2.0 sent the same trip with its details to a problem and a log record. The dashboard has not been imported yet, and the extension has not run on Dynatrace Managed or with many sessions yet.
+> **Status: test version.** On 28 December 2026, version 0.2.0 ran on an ActiveGate 1.351 connected to Dynatrace SaaS. It found a real test trip and sent the problem, the log record and the metrics, and the dashboard showed them. Version 0.3.0 adds the scan and alert settings and has passed only local tests. The extension has not run on Dynatrace Managed or with many sessions yet.
 
-This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
+This extension finds impossible travel without AppEngine or Grail, so it also suits Dynatrace Managed. It runs on an Environment ActiveGate, reads finished RUM Classic sessions with USQL every 5 minutes by default, and applies the same rules and scores as the app. See the [plan for Managed](../docs/managed-plan.md) for the wider design.
 
 | It sends | When | What it holds |
 |---|---|---|
 | A log record with `log.source="impossible-travel"` | Once for each new case, or again if its risk rises | User, application, risk and reasons, and for each side the place, coordinates, times, browser, system, provider and IP address, as `travel.*` attributes |
-| A problem | The same, when the risk score reaches the limit in the settings, 60 by default | The same attributes and a readable description |
-| Metrics | Every run | See below |
+| A problem (alert) | Once for each trip whose risk score reaches the limit, 60 by default. See the settings below | The same attributes and a readable description |
+| Metrics | Every scan | See below |
 
 | Metric `custom.impossible_travel.…` | Meaning | Dimensions |
 |---|---|---|
@@ -17,9 +17,20 @@ This extension finds impossible travel without AppEngine or Grail, so it also su
 | `case.risk`, `case.distance_km`, `case.gap_minutes` | Details of the 100 riskiest cases | `case`, `user`, `from`, `to`, `to_country`, `application`, `rule` |
 | `sessions` | Sessions now in memory | `state`: `with_user`, `without_user` or `without_known_city` |
 
-Custom metrics count towards the licence. Eleven values are sent every 5 minutes, and three more for each case, until the case leaves the memory after 24 hours.
+Custom metrics count towards the licence. Eleven values are sent on every scan, and three more for each case, until the case leaves the memory after 24 hours.
 
 User IDs are written in full, so everyone who can read these problems, logs and metrics can see them, and so can every notification or workflow that the problem starts. Turn off **Show full user IDs** to write only the first letter.
+
+## Scan and alert settings
+
+| Setting | Choices | Default |
+|---|---|---|
+| Scan interval | 5, 15, 30 or 60 minutes. A longer interval misses nothing, but reports later | 5 minutes |
+| Send alerts | Off opens no problems. Logs and metrics are still sent | On |
+| Send alerts on every scan | Off: one alert for each trip, and another only if its risk rises. On: the alert is repeated on every scan | Off |
+| Alert from this risk score | 0 to 100 | 60 |
+
+A repeated alert keeps the same problem open while the trip is remembered. It normally does not open a new problem each time. The 100 riskiest trips are repeated. Each case is logged once, whatever these settings say.
 
 ## What you need
 

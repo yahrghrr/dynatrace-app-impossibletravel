@@ -12,6 +12,7 @@ from .usql import MINUTE, UsqlClient, to_session
 
 HOUR = 60 * MINUTE
 LONGEST_SESSION = 6 * HOUR
+MOST_REPEATS = 100  # alerts sent again in one scan
 OVERLAP = 2 * HOUR  # sessions appear only after they close, so each run reads the recent past again
 
 
@@ -46,12 +47,38 @@ class ReportedCases:
             self._path = None  # Cannot write here. Reported cases are then remembered until a restart.
 
 
+class Alerts:
+    """Decides which cases open a problem now. Keeps its own list, so that alerts switched on later still cover open cases."""
+
+    def __init__(self, enabled: bool, from_risk: int, every_scan: bool, scan_minutes: int, state: Path | None):
+        self._enabled = enabled
+        self._from_risk = from_risk
+        self._every_scan = every_scan
+        self._sent = ReportedCases(state)
+        # A repeated alert must arrive before the last one ends, or the problem closes in between.
+        self.timeout = max(60, 2 * scan_minutes) if every_scan else 60
+
+    def due(self, cases: list[Case]) -> list[Case]:
+        """Expects the riskiest cases first, and limits how many are repeated."""
+        if not self._enabled:
+            return []
+        risky = [c for c in cases if c.risk >= self._from_risk]
+        fresh = [c for c in risky if self._sent.is_new(c)]
+        if not self._every_scan:
+            return fresh
+        keys = {c.key for c in fresh}
+        return fresh + [c for c in risky if c.key not in keys][: max(0, MOST_REPEATS - len(fresh))]
+
+    def sent(self, cases: list[Case], now: int, keep: int) -> None:
+        self._sent.add(cases, now, keep)
+
+
 class Monitor:
     def __init__(self, client: UsqlClient, places: PlaceIndex, settings: Settings, memory_hours: int, history_days: int, state: Path | None):
         self._client = client
         self._places = places
         self._settings = settings
-        self._memory = memory_hours * HOUR
+        self.memory = memory_hours * HOUR
         self._history_ms = history_days * 24 * HOUR
         self._history: dict[str, History] = defaultdict(History)
         self._sessions: dict[tuple, Session] = {}
@@ -83,7 +110,7 @@ class Monitor:
 
     def run(self, now: int) -> tuple[list[Case], list[Case]]:
         """Reads what is new. Returns all current cases, and those that were not reported before."""
-        oldest = now - self._memory
+        oldest = now - self.memory
         if self._last_run is None:
             self._load_history(oldest)
             start = oldest - LONGEST_SESSION
@@ -104,7 +131,7 @@ class Monitor:
         return cases, [c for c in cases if self._reported.is_new(c)]
 
     def reported(self, cases: list[Case], now: int) -> None:
-        self._reported.add(cases, now, self._memory)
+        self._reported.add(cases, now, self.memory)
 
     def session_counts(self) -> dict[str, int]:
         s = self._sessions.values()
@@ -119,6 +146,6 @@ class Monitor:
         )
 
 
-def state_path(folder: str, url: str, config_id: str) -> Path:
+def state_path(folder: str, name: str, url: str, config_id: str) -> Path:
     # The 2 stands for the fields that are reported. Raise it when they change, so that open cases are sent again with the new ones.
-    return Path(folder) / f"impossible-travel-2-{hashlib.sha256(f'{url}|{config_id}'.encode()).hexdigest()[:16]}.json"
+    return Path(folder) / f"impossible-travel-{name}-2-{hashlib.sha256(f'{url}|{config_id}'.encode()).hexdigest()[:16]}.json"

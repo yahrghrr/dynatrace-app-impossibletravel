@@ -1,4 +1,29 @@
 {
+  "enums": {
+    "scanMinutes": {
+      "type": "enum",
+      "displayName": "Scan interval",
+      "description": "",
+      "items": [
+        {
+          "value": "5",
+          "displayName": "5 minutes"
+        },
+        {
+          "value": "15",
+          "displayName": "15 minutes"
+        },
+        {
+          "value": "30",
+          "displayName": "30 minutes"
+        },
+        {
+          "value": "60",
+          "displayName": "60 minutes"
+        }
+      ]
+    }
+  },
   "types": {
     "dynatrace.datasource.python:impossible_travel-endpoint": {
       "type": "object",
@@ -33,6 +58,16 @@
               "maxLength": 500
             }
           ],
+          "maxObjects": 1
+        },
+        "scanMinutes": {
+          "displayName": "Scan interval",
+          "description": "How often finished sessions are read. A longer interval misses nothing, but reports later",
+          "type": {
+            "$ref": "#/enums/scanMinutes"
+          },
+          "nullable": false,
+          "default": "5",
           "maxObjects": 1
         },
         "memoryHours": {
@@ -95,8 +130,29 @@
           ],
           "maxObjects": 1
         },
+        "sendAlerts": {
+          "displayName": "Send alerts",
+          "description": "Off: no problems are opened. Logs and metrics are still sent",
+          "type": "boolean",
+          "nullable": false,
+          "default": true,
+          "maxObjects": 1
+        },
+        "alertEveryScan": {
+          "displayName": "Send alerts on every scan",
+          "description": "Off: one alert for each trip, and another only if its risk rises. On: the alert is repeated on every scan, so the problem stays open while the trip is remembered",
+          "type": "boolean",
+          "nullable": false,
+          "default": false,
+          "maxObjects": 1,
+          "precondition": {
+            "type": "EQUALS",
+            "property": "sendAlerts",
+            "expectedValue": true
+          }
+        },
         "alertFromRisk": {
-          "displayName": "Open a problem from this risk score",
+          "displayName": "Alert from this risk score",
           "description": "60 is high and 80 is critical. Every case is logged",
           "type": "integer",
           "nullable": false,
