@@ -9,14 +9,17 @@ from pathlib import Path
 import pytest
 
 from impossible_travel.detect import Case, Session
-from impossible_travel.output import KEY, clean, description, fields, gauges, title
+from impossible_travel.logins import FailedLogins
+from impossible_travel.output import KEY, LOGIN_KINDS, clean, description, fields, gauges, login_gauges, title
 
 PJ = Session("s1", "aisha", "d1", "Bank", 1_798_430_000_000, 1_798_430_500_000, "MY", "Selangor", "Petaling Jaya", 3.10726, 101.60671,
              "Chrome", "Windows", "Home", "192.0.2.0", country_name="Malaysia")  # fmt: skip
 OT = replace(PJ, id="s2", device="d2", first_seen=1_798_430_740_000, last_seen=1_798_430_800_000, country="RO", region="Bucuresti",
              city="Bucharest", lat=44.43225, lon=26.10626, country_name="Romania")  # fmt: skip
 CASE = Case("abc123", "account", PJ, OT, 8617.4, 4.0, 127_761.0, 60, 79, ["newCountry"], risk_from_speed=60)
+LOGINS = FailedLogins("def456", "user", "aisha", "d1", 6, 5, 1, 2, "Bank", "/login", 6, 0, PJ, [(PJ, 6)])
 COUNTS = {"with_user": 2, "without_user": 1, "without_known_city": 0}
+NEW = [(KEY + "new_cases.count", 0, {"band": "low"}), *((KEY + "failed_logins.new_cases.count", 0, {"kind": k}) for k in LOGIN_KINDS)]
 DASHBOARD = json.loads((Path(__file__).parents[1] / "dashboard" / "impossible-travel-managed.json").read_text("utf-8"))
 
 
@@ -69,14 +72,15 @@ def queries():
 @pytest.mark.parametrize(("name", "query"), queries())
 def test_the_dashboard_reads_metrics_that_exist(name, query):
     sent = {}
-    for key, _, dimensions in [*gauges([CASE], COUNTS, True), (KEY + "new_cases.count", 0, {"band": "low"})]:
+    for key, _, dimensions in [*gauges([CASE], COUNTS, True), *login_gauges([LOGINS], 6, True), *NEW]:
         for k, v in dimensions.items():
             sent.setdefault(key, {}).setdefault(k, set()).add(v)
     selector = query["metricSelector"]
-    known = sent[selector.split(":")[0]]
+    known = sent.get(selector.split(":")[0], {})
+    assert selector.split(":")[0] in {k for k, _, _ in [*gauges([CASE], COUNTS, True), *login_gauges([LOGINS], 6, True), *NEW]}
     assert set(re.findall(r'"(\w+)"', "".join(re.findall(r"splitBy\(([^)]*)\)", selector)))) <= set(known)
     for k, v in re.findall(r'eq\("(\w+)","(\w+)"\)', selector):
-        assert k in known and (k != "state" or v in known[k])
+        assert k in known and (k not in ("state", "kind") or v in known[k])
     assert selector.count("(") == selector.count(")")
 
 

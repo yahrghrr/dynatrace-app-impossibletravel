@@ -19,25 +19,40 @@ PJ = ("Malaysia", "Selangor", "Petaling Jaya")
 BUCHAREST = ("Romania", "Bucuresti", "Bucharest")
 
 
+def matches(query, row):
+    """LIKE and IN as USQL reads them. More than 10 LIKE conditions with a leading wildcard are refused."""
+    patterns = re.findall(r'targetUrl LIKE "((?:[^"])*)"', query)
+    assert len(patterns) <= 10
+    if ids := re.search(r"userSessionId IN \(([^)]*)\)", query):
+        return f'"{row["usersession.userSessionId"]}"' in ids[1]
+    if not patterns:
+        return True
+    parts = {"*": ".*", "%": ".*", "?": "."}
+    likes = [re.sub(r"\\(.)|(.)", lambda m: re.escape(m[1]) if m[1] else parts.get(m[2]) or re.escape(m[2]), p) for p in patterns]
+    return any(re.fullmatch(like, row["targetUrl"]) for like in likes)
+
+
 class FakeUsql:
     """Shows a session only once it has closed, as Dynatrace does."""
 
     def __init__(self):
-        self.sessions, self.requests, self.status, self.refuse, self.now = [], [], 200, None, T0
+        self.sessions, self.actions, self.requests, self.status, self.refuse, self.now = [], [], [], 200, None, T0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 fake.requests.append(query)
-                columns = query["query"].split("SELECT ")[1].split(" FROM")[0].split(", ")
+                usql_query = query["query"]
+                columns = usql_query.split("SELECT ")[1].split(" FROM")[0].split(", ")
                 refused = fake.refuse and fake.refuse in columns
                 self.send_response(404 if refused else fake.status)
                 if fake.status == 302:
                     self.send_header("Location", "http://127.0.0.1:1/stolen")
                 self.end_headers()
                 start, end, limit = int(query["startTimestamp"]), int(query["endTimestamp"]), int(query["query"].split("LIMIT ")[1])
-                rows = [s for s in fake.sessions if s["closes"] <= fake.now and start <= s["startTime"] < end][:limit]
+                table = fake.actions if " FROM useraction " in usql_query else fake.sessions
+                rows = [s for s in table if s["closes"] <= fake.now and start <= s["startTime"] < end and matches(usql_query, s)][:limit]
                 body = {"extrapolationLevel": 1, "columnNames": columns, "values": [[r.get(c) for c in columns] for r in rows]}
                 self.wfile.write(json.dumps(body).encode())
 
@@ -54,6 +69,14 @@ class FakeUsql:
             "userSessionId": name, "userId": user, "internalUserId": device, "startTime": T0 + start * MINUTE, "endTime": T0 + end * MINUTE,
             "closes": T0 + (end + idle) * MINUTE, "country": place[0], "region": place[1], "city": place[2],
             "isp": "Home", "browserFamily": "Chrome", "osFamily": "Windows", "rootedOrJailbroken": False, "useraction.application": ["Bank"], **more,
+        })  # fmt: skip
+
+    def load(self, session, minute, url, kind="Load", application="Bank"):
+        """A page load in the latest session with this name. Minutes after T0."""
+        s = next(x for x in reversed(self.sessions) if x["userSessionId"] == session)
+        self.actions.append({
+            "startTime": T0 + round(minute * MINUTE), "type": kind, "targetUrl": url, "application": application, "closes": s["closes"],
+            **{f"usersession.{k}": v for k, v in s.items()},
         })  # fmt: skip
 
 
@@ -150,7 +173,7 @@ def test_falls_back_when_a_column_is_unknown(fake, places):
     fake.add("impostor", "amy", "d2", BUCHAREST, 45, 55)
     m = monitor(fake, places)
     assert len(play(m, fake, 90, 95)) == 1
-    assert m._client.reduced and sum("isp" in r["query"] for r in fake.requests) == 1
+    assert m._client.sessions.reduced and sum("isp" in r["query"] for r in fake.requests) == 1
 
 
 def test_never_sends_the_token_elsewhere(fake):
@@ -236,4 +259,4 @@ def test_the_settings_form_offers_what_the_code_reads():
     required = {"url", "token", "memoryHours", "historyDays", "maxSpeedKmh", "minDistanceKm", "alertFromRisk", "showUserIds"}
     assert {k for k, p in form.items() if not p["nullable"]} == required | {"knownExits", "excludedUsers"}
     choices = {name: [i["value"] for i in e["items"]] for name, e in schema["enums"].items()}
-    assert choices == {"scanMinutes": ["5", "15", "30", "60"], "alerts": ["once", "every_scan", "off"], "diagnostics": ["off", "on"]}
+    assert choices == {"scanMinutes": ["5", "15", "30", "60"], "alerts": ["once", "every_scan", "off"], "diagnostics": ["off", "on"], "onOff": ["on", "off"]}

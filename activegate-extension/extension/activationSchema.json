@@ -30,7 +30,7 @@
       "items": [
         {
           "value": "once",
-          "displayName": "Once for each trip"
+          "displayName": "Once for each case"
         },
         {
           "value": "every_scan",
@@ -54,6 +54,21 @@
         {
           "value": "on",
           "displayName": "On"
+        }
+      ]
+    },
+    "onOff": {
+      "type": "enum",
+      "displayName": "Detector",
+      "description": "",
+      "items": [
+        {
+          "value": "on",
+          "displayName": "On"
+        },
+        {
+          "value": "off",
+          "displayName": "Off"
         }
       ]
     }
@@ -105,7 +120,7 @@
         },
         "memoryHours": {
           "displayName": "Hours of sessions to remember",
-          "description": "24 covers every impossible trip at 900 km/h. The first run looks back this far",
+          "description": "24 covers every impossible trip at 900 km/h. Failed logins are counted over the same time",
           "type": "integer",
           "nullable": false,
           "default": 24,
@@ -133,8 +148,17 @@
           ],
           "maxObjects": 1
         },
+        "travelDetector": {
+          "displayName": "Impossible travel: detector",
+          "description": "Empty: On. Off: failed logins are still reported",
+          "type": {
+            "$ref": "#/enums/onOff"
+          },
+          "nullable": true,
+          "maxObjects": 1
+        },
         "maxSpeedKmh": {
-          "displayName": "Maximum speed in km/h",
+          "displayName": "Impossible travel: maximum speed in km/h",
           "description": "A faster trip counts as impossible",
           "type": "integer",
           "nullable": false,
@@ -149,7 +173,7 @@
           "maxObjects": 1
         },
         "minDistanceKm": {
-          "displayName": "Minimum distance in km",
+          "displayName": "Impossible travel: minimum distance in km",
           "description": "Shorter trips are ignored",
           "type": "integer",
           "nullable": false,
@@ -164,7 +188,7 @@
           "maxObjects": 1
         },
         "alerts": {
-          "displayName": "Alerts",
+          "displayName": "Impossible travel: alerts",
           "description": "Empty: once for each trip, and again only if its risk rises. On every scan: the problem stays open while the trip is remembered. Off: no problems are opened. Logs and metrics are always sent",
           "type": {
             "$ref": "#/enums/alerts"
@@ -173,7 +197,7 @@
           "maxObjects": 1
         },
         "alertFromRisk": {
-          "displayName": "Alert from this risk score",
+          "displayName": "Impossible travel: alert from this risk score",
           "description": "60 is high and 80 is critical. Every case is logged",
           "type": "integer",
           "nullable": false,
@@ -187,9 +211,69 @@
           ],
           "maxObjects": 1
         },
+        "failedLoginDetector": {
+          "displayName": "Failed logins: detector",
+          "description": "Empty: On. Reports repeated failed logins of a user or device, also without an impossible trip",
+          "type": {
+            "$ref": "#/enums/onOff"
+          },
+          "nullable": true,
+          "maxObjects": 1
+        },
+        "loginKeyword": {
+          "displayName": "Failed logins: Login Keyword",
+          "description": "Part of the login page address, such as /account/enter. Fills LIKE \"*keyword*\", so letter case must match. Separate several with commas. Empty: login, logon, signin and similar",
+          "type": "text",
+          "nullable": true,
+          "constraints": [
+            {
+              "type": "LENGTH",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          ],
+          "maxObjects": 1
+        },
+        "failedLoginKeyword": {
+          "displayName": "Failed logins: Failed Login Keyword",
+          "description": "Part of the address seen only after a failed login. Then nothing else counts as one. Empty: an error word such as failed after the ?, or the login page coming back after itself",
+          "type": "text",
+          "nullable": true,
+          "constraints": [
+            {
+              "type": "LENGTH",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          ],
+          "maxObjects": 1
+        },
+        "failedLoginLimit": {
+          "displayName": "Failed logins: attempts",
+          "description": "Empty: 5. Reported from this number within the hours to remember",
+          "type": "integer",
+          "nullable": true,
+          "constraints": [
+            {
+              "type": "RANGE",
+              "minimum": 2,
+              "maximum": 1000
+            }
+          ],
+          "maxObjects": 1
+        },
+        "failedLoginAlerts": {
+          "displayName": "Failed logins: alerts",
+          "description": "Empty: once for each user or device, and again when the attempts double. On every scan: the problem stays open while remembered. Off: no problems. Logs and metrics are always sent",
+          "type": {
+            "$ref": "#/enums/alerts"
+          },
+          "nullable": true,
+          "maxObjects": 1
+        },
         "showUserIds": {
           "displayName": "Show full user IDs",
-          "description": "In problems, logs and metrics. Off: only the first letter",
+          "description": "In problems, logs and metrics. Off: only the first letter. The anonymous ID of a device is always shown",
           "type": "boolean",
           "nullable": false,
           "default": true,
@@ -216,7 +300,7 @@
         },
         "excludedUsers": {
           "displayName": "Excluded users",
-          "description": "Shared or service accounts that never open a case",
+          "description": "Shared or service accounts that never open a case, in either detector",
           "type": "list",
           "items": {
             "type": "text",
@@ -244,7 +328,7 @@
         },
         "traceUser": {
           "displayName": "User ID to trace",
-          "description": "For troubleshooting. Diagnostics then list every finished session of this user, and why two of them were or were not a trip. The ID itself is not written",
+          "description": "For troubleshooting. Diagnostics then list every finished session of this user, and why two of them were or were not a trip. Also the times of failed logins. The ID itself is not written",
           "type": "text",
           "nullable": true,
           "constraints": [

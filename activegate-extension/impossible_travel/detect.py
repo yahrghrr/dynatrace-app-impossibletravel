@@ -1,7 +1,7 @@
 """The travel rules and scores. Same behaviour as ui/app/model/detect.ts and scoring.ts, for user sessions only.
 
-Failed logins and login logs are not read yet, so their evidence is missing here. A RUM Classic session has one
-location, so the session rule cannot apply. tests/parity.json holds results of the app that these rules must match.
+Login logs are not read, so the evidence from transactions is missing here. A RUM Classic session has one location, so the
+session rule cannot apply. tests/parity.json holds results of the app that these rules must match.
 """
 
 import hashlib
@@ -15,12 +15,14 @@ from .geo import haversine_km
 RADIUS_KM = 50  # of a point that comes from a city name
 CITY_QUALITY = 0.8
 MINUTE = 60_000
+HOUR = 60 * MINUTE
 
 # In the order in which they are listed
 EVIDENCE = {
     "unfamiliarClient": (10, "Unfamiliar client"),
     "newCountry": (10, "Country new for this user or device"),
     "newIsp": (5, "Network provider new to them"),
+    "failedLogins": (5, "Failed logins just before"),
     "tamperedClient": (5, "Rooted device or automated browser"),
     "clientChanged": (20, "Browser or system changed on one device"),
     "sameDevice": (-30, "Same device, nothing changed"),
@@ -106,6 +108,11 @@ class Case:
         speed = self.risk_from_speed
         return ", ".join([f"Travel speed {speed:+d}"] + [f"{EVIDENCE[e][1]} {EVIDENCE[e][0]:+d}" for e in self.evidence])
 
+    @property
+    def rank(self) -> int:
+        """A higher one than before is reported again."""
+        return self.risk
+
     risk_from_speed: int = 0
 
 
@@ -117,7 +124,7 @@ def speed_points(ratio: float) -> int:
     return _round(40 + 20 * min(1, math.log2(ratio) / 3))
 
 
-def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_ip: dict[str, int], first_use: dict, s: Settings):
+def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_ip: dict[str, int], first_use: dict, s: Settings, failures: dict):
     found = set()
     if rule == "account" and past and past.devices:
         # A device is unfamiliar only if there is earlier knowledge to compare with.
@@ -128,6 +135,9 @@ def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_
         found.add("newCountry")
     if past and past.isps and any(x.isp and x.isp not in past.isps for x in (a, b)):
         found.add("newIsp")
+    # RUM adds the user to the whole session, so attempts early in the second session are also before that login.
+    if any(b.first_seen - HOUR <= at <= b.first_seen or session == b.id for at, session in failures.get(b.user, ())):
+        found.add("failedLogins")
     if a.tampered or b.tampered:
         found.add("tamperedClient")
     if rule == "device":
@@ -144,9 +154,14 @@ def _evidence(rule: str, a: Session, b: Session, past: History | None, users_by_
 
 
 def detect(
-    sessions: list[Session], history: dict[str, History], users_by_ip: dict[str, int], settings: Settings, rejected: Callable | None = None
+    sessions: list[Session],
+    history: dict[str, History],
+    users_by_ip: dict[str, int],
+    settings: Settings,
+    rejected: Callable | None = None,
+    failures: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[Case]:
-    """Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
+    """Takes the time and session of each user's failed logins. Calls rejected(reason, a, b, km, gap, speed) for two compared sessions that are no trip."""
     excluded = {u.strip().lower() for u in settings.excluded_users}
     located = [s for s in sorted(sessions, key=lambda s: s.first_seen) if s.lat is not None and not (s.user and s.user.lower() in excluded)]
 
@@ -188,7 +203,7 @@ def detect(
     for a, b, distance, gap, speed, ratio in pairs.values():
         rule = "device" if a.device and a.device == b.device else "account"
         past = history.get(b.user or b.device or "")
-        evidence = _evidence(rule, a, b, past, users_by_ip, first_use, settings)
+        evidence = _evidence(rule, a, b, past, users_by_ip, first_use, settings, failures or {})
         from_speed = speed_points(ratio)
         risk = max(0, min(100, from_speed + sum(EVIDENCE[e][0] for e in evidence)))
         identity = 1 if a.user or b.user else 0.6

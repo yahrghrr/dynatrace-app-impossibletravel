@@ -11,7 +11,7 @@ from impossible_travel.monitor import Alerts, Monitor
 from impossible_travel.usql import MINUTE, UsqlClient, UsqlError
 
 KL = ("Malaysia", "Kuala Lumpur", "Kuala Lumpur")
-SECRETS = ("ben", "chrysler", "tok-secret", "192.0.2.77", "device-9", "session-", "127.0.0.1", "HomeNet")
+SECRETS = ("ben", "chrysler", "tok-secret", "192.0.2.77", "phone-nine", "session-", "127.0.0.1", "HomeNet")
 
 
 class Scans:
@@ -42,7 +42,7 @@ def add(fake, name, user, device, place, start, end, **more):
 
 
 def test_a_trip_and_its_alert(fake, places):
-    add(fake, "a", "Ben", "device-9", PJ, 0, 5)
+    add(fake, "a", "Ben", "phone-nine", PJ, 0, 5)
     add(fake, "b", "ben", "device-8", BUCHAREST, 9, 12)
     scans = Scans(fake, places)
     scan, trip = scans.parts(60)
@@ -54,11 +54,11 @@ def test_a_trip_and_its_alert(fake, places):
 
 @pytest.mark.parametrize("trace", [None, "BEN"])
 def test_nothing_private_is_written(fake, places, trace):
-    add(fake, "a", "ben", "device-9", PJ, 0, 5)
-    add(fake, "b", "ben", "device-9", BUCHAREST, 9, 12)
+    add(fake, "a", "ben", "phone-nine", PJ, 0, 5)
+    add(fake, "b", "ben", "phone-nine", BUCHAREST, 9, 12)
     add(fake, "c", "chrysler", "device-7", PJ, 0, 5)
     add(fake, "d", "chrysler", "device-7", KL, 9, 12)
-    add(fake, "e", "ben", "device-9", ("Atlantis", None, "Poseidonis"), 13, 14)
+    add(fake, "e", "ben", "phone-nine", ("Atlantis", None, "Poseidonis"), 13, 14)
     scans = Scans(fake, places, trace)
     text = "\n".join(scans.lines(60))
     assert text.count(MARK) >= 3 and not [s for s in SECRETS if s in text.lower().replace("homenet", "HomeNet")]

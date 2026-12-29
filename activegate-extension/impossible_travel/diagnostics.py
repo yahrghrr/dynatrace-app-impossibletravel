@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 
 from .detect import Case, Session
+from .logins import FailedLogins, LoginWatch
 
 MARK = "IMPOSSIBLE-TRAVEL-DIAGNOSTICS"  # in front of each line, so that one search finds them all
 FORMAT = 1
@@ -161,8 +162,9 @@ class Diagnostics:
         return found + [{"part": "traced_pair", **p} for p in self._traced_pairs]
 
     def report(
-        self, now: int, sessions: list[Session], reads: dict, cases: list[Case], alerts: Callable[[Case], str], new: set[str], excluded: set[str]
-    ) -> list[str]:
+        self, now: int, sessions: list[Session], reads: dict, cases: list[Case], alerts: Callable[[Case], str], new: set[str], excluded: set[str],
+        logins: LoginWatch | None = None, failed: list[FailedLogins] = (), login_alerts: Callable[[FailedLogins], str] = lambda f: "off",
+    ) -> list[str]:  # fmt: skip
         """One line for the scan. Details follow when they changed, and otherwise once an hour."""
         details = [
             {
@@ -173,16 +175,41 @@ class Diagnostics:
             for c in cases[:MOST_EXAMPLES]
         ]  # fmt: skip
         details += self._traced_part(sessions, excluded)
+        details += self._logins_part(logins, failed, now) if logins else []
         details += [{"part": "not_a_trip", **found} for _, found in self._examples]
         signature = hashlib.sha256(json.dumps(details, sort_keys=True).encode()).hexdigest()
         scan = self._scan_part(now, sessions, reads, len(cases), excluded)
         scan["new_trips"] = len(new)
         scan["alerts"] = dict(Counter(alerts(c) for c in cases))
+        if logins:
+            scan["failed_logins"] = {
+                "rows": logins.rows, "sessions_looked_up": logins.looked_up, "sessions_waiting": logins.waiting, "remembered": logins.total(now),
+                "cases": len(failed), "alerts": dict(Counter(login_alerts(f) for f in failed)),
+                "login_pages": [{"page": self._page(p), "error": e, "loads": n} for (p, e), n in logins.pages.most_common(MOST_EXAMPLES // 2)],
+            }  # fmt: skip
         self._seen = set()
         if (signature, True) == (self._last[0], now - self._last[1] < REPEAT_MS):
             return self._lines([scan])
         self._last = (signature, now)
         return self._lines([scan, *details])
+
+    @staticmethod
+    def _page(page: str) -> str:
+        return re.sub(r"[^/]*(\d{4,}|@|%40)[^/]*", "<id>", page)[:120]
+
+    def _logins_part(self, logins: LoginWatch, failed: list[FailedLogins], now: int) -> list[dict]:
+        found = [
+            {
+                "part": "failed_logins", "case": self.code("case", f.key), "user": self.code("user", f.user), "device": self.code("device", f.device),
+                "attempts": f.attempts, "limit": f.limit, "by_error": f.by_error, "by_repeat": f.by_repeat, "page": self._page(f.page),
+                "first": _time(f.first), "last": _time(f.last), "sessions": len(f.sessions), "last_session": self._session(f.session),
+            }
+            for f in failed[:MOST_EXAMPLES]
+        ]  # fmt: skip
+        if self._traced:
+            tried = logins.attempts_of(self._traced, now)
+            found.append({"part": "traced_failed_logins", "attempts": len(tried), "times": [_time(x.at) for x in tried[-MOST_TRACED:]]})
+        return found
 
     def failure(self, now: int, error: Exception, reads: dict) -> list[str]:
         part = {
