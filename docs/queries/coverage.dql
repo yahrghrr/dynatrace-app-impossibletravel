@@ -5,11 +5,11 @@ fetch user.events
     flagged = countIf(characteristics.has_user_identifier == true),
     by: { frontend.name, dt.rum.session.id }
 | lookup [
-    fetch user.sessions
+    fetch user.sessions, from: "<6 hours before the window>", to: "<end of the window>"
     | filter isNotNull(user.identifier)
     | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
     | append [
-        fetch user.events
+        fetch user.events, from: "<6 hours before the window>", to: "<end of the window>"
         | filter characteristics.has_user_identifier == true and isNotNull(user.identifier)
         | fields dt.rum.session.id, user.identifier, seen = start_time, open = 1
       ]

@@ -8,6 +8,8 @@ import { PlaceIndex, countryCode } from '../ui/app/model/places';
 import { DEFAULT_SETTINGS, EVIDENCE, haversineKm, scoreRisk, speedPoints, testTrip, type EvidenceId } from '../ui/app/model/scoring';
 import type { Point, Sighting } from '../ui/app/model/types';
 
+import { dailyBytes } from '../ui/app/model/usage';
+
 const places = new PlaceIndex(readFileSync('ui/assets/places.tsv', 'utf8'));
 const at = (lat: number, lon: number, radiusKm = 50): Point => ({ lat, lon, radiusKm, from: 'city' });
 const T0 = Date.UTC(2026, 0, 10, 12);
@@ -231,5 +233,16 @@ describe('queries', () => {
   });
   it('tolerate a trailing pipe or blank lines in what an admin typed', () => {
     expect(logSightings({ recordsQuery: 'fetch logs |\n\n', locationQuery: 'fetch logs' })).toContain('fetch logs\n| append');
+  });
+});
+
+describe('polling', () => {
+  const runs = [{ bytes: 100 }, { bytes: 50 }, { bytes: 1000, history: true }];
+  it('reads once when automatic refresh is off', () => {
+    expect(dailyBytes(runs, { refreshMinutes: 15, autoRefresh: false, historyHours: 6 })).toEqual({ refresh: 150, history: 1000, perDay: 1150 });
+  });
+  it('counts each refresh, and the history only after its own interval', () => {
+    expect(dailyBytes(runs, { refreshMinutes: 15, autoRefresh: true, historyHours: 6 }).perDay).toBe(32 * 150 + 2 * 1000);
+    expect(dailyBytes(runs, { refreshMinutes: 240, autoRefresh: true, historyHours: 1 }).perDay).toBe(2 * 150 + 2 * 1000);
   });
 });

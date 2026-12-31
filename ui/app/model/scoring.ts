@@ -10,6 +10,10 @@ export const DEFAULT_SETTINGS: Settings = {
   maxPlacesPerDay: 3,
   failedLoginLimit: 5,
   loginPages: [],
+  refreshMinutes: 15,
+  autoRefresh: false,
+  historyHours: 6,
+  historyDays: 30,
 };
 
 export const EVIDENCE = {

@@ -1,10 +1,13 @@
 import { Button } from '@dynatrace/strato-components/buttons';
 import { MessageContainer, ProgressCircle } from '@dynatrace/strato-components/content';
-import { Switch, ToggleButtonGroup } from '@dynatrace/strato-components/forms';
+import { TimeframeSelector } from '@dynatrace/strato-components/filters';
+import { Switch } from '@dynatrace/strato-components/forms';
 import { AppHeader, PageLayout } from '@dynatrace/strato-components/layouts';
 import React from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { RANGES, StoreProvider, useStore } from './data/store';
+import { clock } from './components/format';
+import { StoreProvider, useStore } from './data/store';
+import { PRESETS, hoursOf } from './data/timeframe';
 import { Cases } from './pages/Cases';
 import { Overview } from './pages/Overview';
 import { Recommendations } from './pages/Recommendations';
@@ -34,7 +37,7 @@ const Header = () => {
 };
 
 const Controls = () => {
-  const { demo, setDemo, range, setRange, loading, refresh, result } = useStore();
+  const { demo, setDemo, frame, setFrame, loading, refresh, result, nextRefresh } = useStore();
   return (
     <div className="page-head">
       <div className="row">
@@ -44,12 +47,16 @@ const Controls = () => {
       </div>
       {!demo && (
         <div className="row">
-          <ToggleButtonGroup value={range} onChange={setRange} aria-label="Time window">
-            {RANGES.map((r) => <ToggleButtonGroup.Item key={r.id} value={r.id}>{r.label}</ToggleButtonGroup.Item>)}
-          </ToggleButtonGroup>
+          {result && <span className="muted">Updated {clock(Date.parse(result.window.to))}{nextRefresh ? `, next at ${clock(nextRefresh)}` : ''}</span>}
+          <TimeframeSelector value={frame} onChange={(t) => t && setFrame({ from: t.from.value, to: t.to.value })} aria-label="Timeframe">
+            <TimeframeSelector.Presets>
+              {PRESETS.map((p) => <TimeframeSelector.PresetItem key={p.label} value={p.value}>{p.label}</TimeframeSelector.PresetItem>)}
+            </TimeframeSelector.Presets>
+          </TimeframeSelector>
           <Button onClick={refresh} disabled={loading && !!result}>Refresh</Button>
         </div>
       )}
+      {!demo && result && hoursOf(result.window) < 12 && <p className="muted" style={{ flexBasis: '100%', margin: 0 }}>Both places of a trip have to fall within the timeframe. With a short one, a trip that began earlier is missed.</p>}
     </div>
   );
 };
@@ -82,7 +89,7 @@ const Notices = () => {
         <MessageContainer variant="neutral">
           <MessageContainer.Title>No RUM sessions or log records in this time window</MessageContainer.Title>
           <MessageContainer.Description>
-            Turn on RUM with user identification, or <Link to="/setup">connect a log source</Link>. <Button onClick={() => setDemo(true)}>Look around in demo mode</Button>
+            Choose a longer timeframe, turn on RUM with user identification, or <Link to="/setup">connect a log source</Link>. <Button onClick={() => setDemo(true)}>Look around in demo mode</Button>
           </MessageContainer.Description>
         </MessageContainer>
       )}

@@ -4,24 +4,21 @@ import { PlaceIndex } from '../model/places';
 import type { Settings, TravelCase } from '../model/types';
 import { scoreApplications } from '../model/detect';
 import { DEMO_SETTINGS } from './demo';
+import { readCache, writeCache } from './cache';
 import { errorText } from './grail';
-import { loadLive } from './live';
+import { loadLive, type Window } from './live';
 import type { LogSource } from './queries';
+import { DEFAULT_TIMEFRAME, frameId, isMoving, readFrame, windowOf, writeFrame, type Frame } from './timeframe';
 import { DEMO_SOURCES, demoResult, type AppResult } from './result';
 import { loadReviews, loadSettings, saveReview, type Review, type SavedSettings } from './settings';
-
-export interface TimeRange { from: string; to: string; label: string }
-export const RANGES: { id: string; label: string; hours: number }[] = [
-  { id: '24h', label: 'Last 24 hours', hours: 24 },
-  { id: '72h', label: 'Last 3 days', hours: 72 },
-  { id: '7d', label: 'Last 7 days', hours: 168 },
-];
 
 interface Store {
   demo: boolean;
   setDemo: (on: boolean) => void;
-  range: string;
-  setRange: (id: string) => void;
+  frame: Frame;
+  setFrame: (frame: Frame) => void;
+  /** The chosen timeframe as of now */
+  currentWindow: () => Window;
   loading: boolean;
   error: string | null;
   settingsError: string | null;
@@ -35,7 +32,12 @@ interface Store {
   settings: Settings;
   detectionObject: SavedSettings['detectionObject'];
   places: () => Promise<PlaceIndex>;
+  /** Runs the queries now, whatever the age of the result */
   refresh: () => void;
+  /** Reads the settings again. Queries run only if a setting that changes the result has changed */
+  reload: () => void;
+  /** When the next automatic refresh is due, or null if it is off */
+  nextRefresh: number | null;
 }
 
 const Context = createContext<Store | null>(null);
@@ -72,7 +74,7 @@ const storedMode = () => {
 
 export const StoreProvider = ({ children }: React.PropsWithChildren) => {
   const [demo, setDemoState] = useState(() => storedMode() !== 'live');
-  const [range, setRange] = useState('24h');
+  const [frame, setFrameState] = useState<Frame>(() => readFrame() ?? DEFAULT_TIMEFRAME);
   const [live, setLive] = useState<AppResult | null>(null);
   const [saved, setSaved] = useState<SavedSettings>({ sources: [], detection: DEFAULT_SETTINGS });
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -82,7 +84,10 @@ export const StoreProvider = ({ children }: React.PropsWithChildren) => {
   const [demoReviews, setDemoReviews] = useState<Record<string, Review>>({});
   const [tick, setTick] = useState(0);
   const demoData = useMemo(() => demoResult(), []);
-  const lastRange = useRef(range);
+  const lastFrame = useRef(frame);
+  const force = useRef(false);
+  /** The end of the last attempt, so that a failing load waits for the interval too */
+  const [checkedAt, setCheckedAt] = useState(0);
 
   const setDemo = useCallback((on: boolean) => {
     setDemoState(on);
@@ -97,10 +102,12 @@ export const StoreProvider = ({ children }: React.PropsWithChildren) => {
     if (demo) return;
     const abort = new AbortController();
     const load = async () => {
+      const forced = force.current;
+      force.current = false;
       setLoading(true);
       setError(null);
-      if (lastRange.current !== range) setLive(null);
-      lastRange.current = range;
+      if (lastFrame.current !== frame) setLive(null);
+      lastFrame.current = frame;
       try {
         let current: SavedSettings = { sources: [], detection: DEFAULT_SETTINGS };
         setSettingsError(null);
@@ -116,20 +123,58 @@ export const StoreProvider = ({ children }: React.PropsWithChildren) => {
         if (abort.signal.aborted) return;
         setSaved(current);
         setLiveReviews(reviews);
-        const hours = RANGES.find((r) => r.id === range)?.hours ?? 24;
         const now = Date.now();
-        const window = { from: new Date(now - hours * 3_600_000).toISOString(), to: new Date(now).toISOString() };
-        const next = await loadLive(window, current.sources, current.detection, places, abort.signal);
-        if (!abort.signal.aborted) setLive(next);
+        const window = windowOf(frame, now);
+        const { refreshMinutes } = current.detection;
+        // How often to query does not change what the queries return.
+        const key = JSON.stringify([current.sources, { ...current.detection, refreshMinutes: 0, autoRefresh: false, historyHours: 0 }]);
+        const kept = forced ? null : readCache<AppResult>(`result.${frameId(frame)}`, key, refreshMinutes * 60_000);
+        if (kept) {
+          setLive(kept.value);
+          setCheckedAt(kept.at);
+          return;
+        }
+        const next = await loadLive(frameId(frame), window, current.sources, current.detection, places, abort.signal);
+        if (abort.signal.aborted) return;
+        setLive(next);
+        setCheckedAt(now);
+        if (!next.runs.some((r) => r.error)) writeCache(`result.${frameId(frame)}`, key, next, now);
       } catch (e) {
-        if (!abort.signal.aborted) setError(errorText(e));
+        if (!abort.signal.aborted) {
+          setError(errorText(e));
+          setCheckedAt(Date.now());
+        }
       } finally {
         if (!abort.signal.aborted) setLoading(false);
       }
     };
     void load();
     return () => abort.abort();
-  }, [demo, range, tick]);
+  }, [demo, frame, tick]);
+
+  const setFrame = useCallback((next: Frame) => {
+    setFrameState(next);
+    writeFrame(next);
+  }, []);
+  const refresh = useCallback(() => {
+    force.current = true;
+    setTick((t) => t + 1);
+  }, []);
+  const { autoRefresh, refreshMinutes } = saved.detection;
+  const nextRefresh = !demo && autoRefresh && checkedAt && isMoving(frame) ? checkedAt + refreshMinutes * 60_000 : null;
+  useEffect(() => {
+    if (nextRefresh === null || loading) return;
+    // A hidden tab runs nothing. It catches up when someone looks at it again.
+    const check = () => {
+      if (!document.hidden && Date.now() >= nextRefresh) refresh();
+    };
+    const timer = setInterval(check, 5_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [nextRefresh, loading, refresh]);
 
   const reviews = demo ? demoReviews : liveReviews;
   const review = useCallback(async (id: string, r: Review) => {
@@ -141,7 +186,7 @@ export const StoreProvider = ({ children }: React.PropsWithChildren) => {
   const value = useMemo<Store>(() => {
     const kept = raw?.cases.filter((c) => reviews[c.id] !== 'expected') ?? [];
     return {
-      demo, setDemo, range, setRange, loading: !demo && loading, error: demo ? null : error, settingsError: demo ? null : settingsError,
+      demo, setDemo, frame, setFrame, currentWindow: () => windowOf(frame), loading: !demo && loading, error: demo ? null : error, settingsError: demo ? null : settingsError,
       // A case marked as expected no longer counts towards its application.
       result: raw && { ...raw, applications: scoreApplications(raw.coverage, kept) },
       openCases: kept.filter((c) => c.identified),
@@ -150,9 +195,11 @@ export const StoreProvider = ({ children }: React.PropsWithChildren) => {
       settings: demo ? DEMO_SETTINGS : saved.detection,
       detectionObject: demo ? undefined : saved.detectionObject,
       places: loadPlaces,
-      refresh: () => setTick((t) => t + 1),
+      refresh,
+      reload: () => setTick((t) => t + 1),
+      nextRefresh,
     };
-  }, [demo, setDemo, range, loading, error, settingsError, raw, reviews, review, saved]);
+  }, [demo, setDemo, frame, setFrame, loading, error, settingsError, raw, reviews, review, saved, refresh, nextRefresh]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 };

@@ -5,14 +5,15 @@ import { NumberInputV2, Switch, TextArea, TextInput, ToggleButtonGroup } from '@
 import React, { useState } from 'react';
 import { PageHead } from '../components/parts';
 import { Widget } from '../components/Widget';
-import { plural, stamp } from '../components/format';
+import { plural, size, stamp } from '../components/format';
 import { countUsersByIp, logRows, type Row } from '../data/adapters';
 import { errorText, runDql } from '../data/grail';
 import { EXAMPLE_LOCATION, EXAMPLE_RECORDS, logSightings, type LogSource } from '../data/queries';
 import { deleteSource, saveDetection, saveSource } from '../data/settings';
-import { RANGES, useStore } from '../data/store';
+import { useStore } from '../data/store';
 import { PRECISION } from '../model/scoring';
 import type { Settings } from '../model/types';
+import { WORKDAY_HOURS, dailyBytes } from '../model/usage';
 
 interface Check { label: string; value: string; ok: boolean }
 interface TestResult { checks: Check[]; preview: { time: string; user: string; result: string; place: string; from: string }[]; total: number }
@@ -22,13 +23,12 @@ const share = (n: number, of: number) => `${of ? Math.round((100 * n) / of) : 0}
 const filled = (v: unknown) => typeof v === 'string' && v !== '';
 
 const SourceEditor = ({ initial, onDone }: { initial: LogSource; onDone: () => void }) => {
-  const { demo, range, places, result, refresh } = useStore();
+  const { demo, currentWindow, places, result, reload } = useStore();
   const [draft, setDraft] = useState(initial);
   const [test, setTest] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (change: Partial<LogSource>) => setDraft((d) => ({ ...d, ...change }));
-  const label = RANGES.find((r) => r.id === range)?.label.toLowerCase();
 
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -43,8 +43,7 @@ const SourceEditor = ({ initial, onDone }: { initial: LogSource; onDone: () => v
   };
   const runTest = () => attempt(async () => {
     setTest(null);
-    const hours = RANGES.find((r) => r.id === range)?.hours ?? 24;
-    const { rows } = await runDql(logSightings(draft, 2000), { from: new Date(Date.now() - hours * 3_600_000).toISOString(), to: new Date().toISOString(), maxRecords: 2000 });
+    const { rows } = await runDql(logSightings(draft, 2000), { ...currentWindow(), maxRecords: 2000 });
     const index = await places();
     const parsed = logRows(rows, draft, index);
     const usable = rows.length - parsed.unusable;
@@ -77,12 +76,12 @@ const SourceEditor = ({ initial, onDone }: { initial: LogSource; onDone: () => v
   });
   const save = () => attempt(async () => {
     await saveSource({ ...draft, name: draft.name.trim() });
-    refresh();
+    reload();
     onDone();
   });
   const remove = () => attempt(async () => {
     await deleteSource(draft);
-    refresh();
+    reload();
     onDone();
   });
 
@@ -110,7 +109,7 @@ const SourceEditor = ({ initial, onDone }: { initial: LogSource; onDone: () => v
           <p className="muted">A city is enough: the app finds its point by itself. If the location is in the same log, start with the same <code>fetch</code> and <code>filter</code>.</p>
         </section>
         <div className="row">
-          <span className="muted grow">{demo ? 'Demo mode runs no queries and saves nothing. Turn it off to test and save.' : `The app sets the time window (${label}) and a read limit. The queries run with your permissions.`}</span>
+          <span className="muted grow">{demo ? 'Demo mode runs no queries and saves nothing. Turn it off to test and save.' : 'The app sets the time window and a read limit. The queries run with your permissions.'}</span>
           {draft.objectId && <Button color="critical" disabled={demo || busy} onClick={() => void remove()}>Remove source</Button>}
           <Button disabled={demo || busy} onClick={() => void runTest()}>Test both queries</Button>
           <Button variant="accent" color="primary" disabled={demo || busy || !draft.name.trim()} onClick={() => void save()}>Save source</Button>
@@ -122,7 +121,7 @@ const SourceEditor = ({ initial, onDone }: { initial: LogSource; onDone: () => v
           <h2>Test result</h2>
           {!test && <span className="muted">{busy ? 'Running' : 'Not tested yet.'}</span>}
           {test && <>
-            <span className="muted">{plural(test.total, 'record')}, {label}{test.total === 2000 ? ', stopped at the test limit' : ''}</span>
+            <span className="muted">{plural(test.total, 'record')} in the chosen timeframe{test.total === 2000 ? ', stopped at the test limit' : ''}</span>
             <table className="plain"><tbody>{test.checks.map((k) => <tr key={k.label}><td>{k.label}</td><td className="num">{k.value}</td><td>{k.ok ? '✓' : <b>Check this</b>}</td></tr>)}</tbody></table>
           </>}
         </section>
@@ -142,7 +141,7 @@ const LIMITS: [keyof Settings & ('maxSpeedKmh' | 'minDistanceKm' | 'overlapMinut
 ];
 
 const LimitsEditor = ({ initial }: { initial: Settings }) => {
-  const { demo, detectionObject, refresh } = useStore();
+  const { demo, detectionObject, reload } = useStore();
   const [draft, setDraft] = useState(initial);
   const [exits, setExits] = useState(initial.knownExits.join('\n'));
   const [excluded, setExcluded] = useState(initial.excludedUsers.join('\n'));
@@ -152,7 +151,7 @@ const LimitsEditor = ({ initial }: { initial: Settings }) => {
     try {
       await saveDetection({ ...draft, knownExits: lines(exits), excludedUsers: lines(excluded) }, detectionObject);
       setMessage(null);
-      refresh();
+      reload();
     } catch (e) {
       setMessage(errorText(e));
     }
@@ -172,7 +171,7 @@ const LimitsEditor = ({ initial }: { initial: Settings }) => {
 };
 
 const LoginPagesEditor = ({ initial }: { initial: Settings }) => {
-  const { demo, detectionObject, refresh, result } = useStore();
+  const { demo, detectionObject, reload, result } = useStore();
   const [entered, setEntered] = useState<Record<string, string>>(() => Object.fromEntries(initial.loginPages.map((p) => [p.application, p.address])));
   const [message, setMessage] = useState<string | null>(null);
   const seen = result?.loginPages ?? [];
@@ -183,7 +182,7 @@ const LoginPagesEditor = ({ initial }: { initial: Settings }) => {
       const loginPages = Object.entries(entered).map(([application, address]) => ({ application, address: address.trim() })).filter((p) => p.address);
       await saveDetection({ ...initial, loginPages }, detectionObject);
       setMessage(null);
-      refresh();
+      reload();
     } catch (e) {
       setMessage(errorText(e));
     }
@@ -206,6 +205,47 @@ const LoginPagesEditor = ({ initial }: { initial: Settings }) => {
   );
 };
 
+const PollingEditor = ({ initial }: { initial: Settings }) => {
+  const { demo, detectionObject, reload, result } = useStore();
+  const [draft, setDraft] = useState(initial);
+  const [message, setMessage] = useState<string | null>(null);
+  const cost = dailyBytes(result?.runs ?? [], draft);
+  const field = (key: 'refreshMinutes' | 'historyHours' | 'historyDays', text: string, max: number, min = 1) => (
+    <label className="stack" style={{ gap: 4 }}><span className="muted">{text}</span><NumberInputV2 value={draft[key]} min={min} max={max} step={1} onChange={(v) => typeof v === 'number' && v >= min && v <= max && setDraft((d) => ({ ...d, [key]: Math.round(v) }))} /></label>
+  );
+  const save = async () => {
+    try {
+      await saveDetection(draft, detectionObject);
+      setMessage(null);
+      reload();
+    } catch (e) {
+      setMessage(errorText(e));
+    }
+  };
+  return (
+    <section className="card">
+      <h2>Polling</h2>
+      <p className="muted">Within the polling interval, the app uses the last result again when someone reopens it in the same tab or changes the time window back. <b>Refresh</b> always runs them, except the history, which has its own interval.</p>
+      <div className="grid g3">
+        {field('refreshMinutes', 'Polling interval, minutes', 1440)}
+        <div className="stack" style={{ gap: 4 }}><span className="muted">While the app is open and visible</span><Switch value={draft.autoRefresh} onChange={(autoRefresh) => setDraft((d) => ({ ...d, autoRefresh }))}>Refresh at every interval</Switch></div>
+        <div />
+        {field('historyDays', 'Days of history, to tell what is new for a user (0 is off)', 30, 0)}
+        {field('historyHours', 'Read the history again after, hours', 24)}
+      </div>
+      {demo || !result
+        ? <p className="muted">Turn demo mode off to see how much data the queries read.</p>
+        : <table className="plain"><tbody>
+            <tr><td>Each refresh reads, in the chosen timeframe</td><td className="num">{size(cost.refresh)}</td></tr>
+            <tr><td>Each read of the history</td><td className="num">{size(cost.history)}</td></tr>
+            <tr><td>One tab open for {WORKDAY_HOURS} hours{draft.autoRefresh ? '' : ', without automatic refresh'}</td><td className="num"><b>about {size(cost.perDay)}</b></td></tr>
+          </tbody></table>}
+      {message && <MessageContainer variant="critical"><MessageContainer.Title>The polling settings were not saved</MessageContainer.Title><MessageContainer.Description>{message}</MessageContainer.Description></MessageContainer>}
+      <div><Button disabled={demo} onClick={() => void save()}>Save polling</Button></div>
+    </section>
+  );
+};
+
 export const Setup = () => {
   const { sources, settings, demo } = useStore();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -222,6 +262,7 @@ export const Setup = () => {
       </PageHead>
       <SourceEditor key={`${demo}-${id}-${current?.version}`} initial={current ?? NEW} onDone={() => setChosen(null)} />
       <LoginPagesEditor key={`pages-${demo}-${JSON.stringify(settings)}`} initial={settings} />
+      <PollingEditor key={`polling-${demo}-${JSON.stringify(settings)}`} initial={settings} />
       <LimitsEditor key={`${demo}-${JSON.stringify(settings)}`} initial={settings} />
     </>
   );

@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { QueryRun } from '../data/result';
 import { useStore } from '../data/store';
-import { stamp } from './format';
+import { size, stamp } from './format';
 
 interface WidgetProps {
   title: React.ReactNode;
@@ -44,7 +44,7 @@ const DqlPanel = ({ runs, then }: { runs: QueryRun[]; then: string }) => {
           ? 'Demo mode: this query was not run. Live mode runs exactly this text.'
           : run.error
             ? `Failed: ${run.error}`
-            : `Ran ${stamp(run.ranAt ?? 0)} over ${stamp(Date.parse(run.from))} to ${stamp(Date.parse(run.to))}. ${run.rows.toLocaleString('en-US')} rows in ${(run.ms / 1000).toFixed(1)} s.${run.truncated ? ' The row limit was reached, so older rows are missing.' : ''}`}
+            : `Ran ${stamp(run.ranAt ?? 0)} over ${stamp(Date.parse(run.from))} to ${stamp(Date.parse(run.to))}. ${run.rows.toLocaleString('en-US')} rows in ${(run.ms / 1000).toFixed(1)} s${run.bytes === undefined ? '' : `, ${size(run.bytes)} read`}.${run.truncated ? ' The row limit was reached, so older rows are missing.' : ''}`}
       </Text>
       <CodeSnippet language="dql" showLineNumbers={false} maxHeight={420}>{run.query}</CodeSnippet>
       <Text textStyle="small"><strong>Then, in the app:</strong> {then} See <Link to="/technical">Technical design</Link>.</Text>

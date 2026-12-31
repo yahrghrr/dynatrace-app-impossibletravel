@@ -88,6 +88,14 @@ export interface Settings {
   failedLoginLimit: number;
   /** Login pages that an admin entered, for applications where the automatic choice is missing or wrong */
   loginPages: LoginPage[];
+  /** Results younger than this are used again instead of running the queries */
+  refreshMinutes: number;
+  /** Runs the queries at each interval while the app is open and visible */
+  autoRefresh: boolean;
+  /** History changes slowly and is the largest read, so it has its own interval */
+  historyHours: number;
+  /** Days before the time window that decide what is new for a user. 0 turns that evidence off */
+  historyDays: number;
 }
 
 export interface ScorePart {

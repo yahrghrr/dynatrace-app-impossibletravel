@@ -1,7 +1,7 @@
 import type { Activity, AppCoverage, ApplicationScore, Sighting, TravelCase } from '../model/types';
 import { detect, scoreApplications } from '../model/detect';
 import { DEMO_SETTINGS, DEMO_WINDOW, demoData } from './demo';
-import { COVERAGE, EXAMPLE_LOCATION, EXAMPLE_RECORDS, PEOPLE, LOGIN_PAGES, RUM_SIGHTINGS, logSightings, rumFailedLogins, rumHistory, type LogSource } from './queries';
+import { EXAMPLE_LOCATION, EXAMPLE_RECORDS, LOGIN_PAGES, PEOPLE, SESSION_HOURS, coverageQuery, logSightings, rumFailedLogins, rumHistory, rumSightingsQuery, type LogSource } from './queries';
 
 export interface QueryRun {
   id: string;
@@ -14,6 +14,10 @@ export interface QueryRun {
   ms: number;
   rows: number;
   truncated: boolean;
+  /** Data that Grail read */
+  bytes?: number;
+  /** Reads the days before the time window */
+  history?: boolean;
   error?: string;
 }
 
@@ -53,6 +57,7 @@ export function demoResult(): AppResult {
   const data = demoData();
   const cases = detect(data, DEMO_SETTINGS);
   const window = { from: new Date(DEMO_WINDOW.from).toISOString(), to: new Date(DEMO_WINDOW.to).toISOString() };
+  const sessionPeriod = { from: new Date(DEMO_WINDOW.from - SESSION_HOURS * 3_600_000).toISOString(), to: window.to };
   const past = new Date(DEMO_WINDOW.from - 30 * 86_400_000).toISOString();
   const run = (id: string, title: string, query: string): QueryRun => ({ id, title, query, ...window, ranAt: null, ms: 0, rows: 0, truncated: false });
   const sessions = data.coverage.reduce((n, c) => n + c.sessions, 0);
@@ -61,9 +66,9 @@ export function demoResult(): AppResult {
     window, cases, sightings: data.sightings, activity: data.activity, coverage: data.coverage, people: data.people,
     applications: scoreApplications(data.coverage, cases),
     runs: [
-      run('rum-sightings', 'RUM sightings', RUM_SIGHTINGS), run('coverage', 'Coverage', COVERAGE), run('people', 'Sessions per place', PEOPLE),
+      run('rum-sightings', 'RUM sightings', rumSightingsQuery(sessionPeriod)), run('coverage', 'Coverage', coverageQuery(sessionPeriod)), run('people', 'Sessions per place', PEOPLE),
       run('rum-history', 'RUM history', rumHistory(past, window.from)),
-      run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(DEMO_SETTINGS.loginPages)), run('login-pages', 'Login pages', LOGIN_PAGES),
+      run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(DEMO_SETTINGS.loginPages, sessionPeriod)), run('login-pages', 'Login pages', LOGIN_PAGES),
       ...DEMO_SOURCES.map((s) => run(`log:${s.objectId}`, s.name, logSightings(s))),
     ],
     health: [

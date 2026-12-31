@@ -2,9 +2,9 @@
   "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
   "dynatrace": "1",
   "schemaId": "detection",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "displayName": "Impossible Travel: detection limits",
-  "description": "Limits, known exits and accounts to leave out",
+  "description": "Limits, known exits, accounts to leave out and polling",
   "multiObject": false,
   "maturity": "EARLY_ADOPTER",
   "properties": {
@@ -40,6 +40,21 @@
     },
     "loginPages": {
       "displayName": "Login pages", "description": "One line per application, such as: Web shop => /app/login", "type": "list", "items": { "type": "text" }, "minObjects": 0, "maxObjects": 100, "default": [], "nullable": false
+    },
+    "refreshMinutes": {
+      "displayName": "Polling interval in minutes", "description": "Results younger than this are used again instead of running the queries", "type": "integer", "default": 15, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 1, "maximum": 1440 }]
+    },
+    "autoRefresh": {
+      "displayName": "Refresh automatically", "description": "Runs the queries at each interval while the app is open and visible", "type": "boolean", "default": false, "nullable": false
+    },
+    "historyHours": {
+      "displayName": "History interval in hours", "description": "How long the history is used again", "type": "integer", "default": 6, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 1, "maximum": 24 }]
+    },
+    "historyDays": {
+      "displayName": "Days of history", "description": "Decides what is new for a user. 0 turns that evidence off", "type": "integer", "default": 30, "nullable": false,
+      "constraints": [{ "type": "RANGE", "minimum": 0, "maximum": 30 }]
     }
   }
 }
