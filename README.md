@@ -208,9 +208,30 @@ The app shows the same text in its DQL tabs, and a test keeps these files equal 
 | [`people-by-place.dql`](docs/queries/people-by-place.dql) | Sessions per city, for the dots on the globe |
 | [`login-pages.dql`](docs/queries/login-pages.dql) | Addresses that look like a login page, per application |
 | [`rum-failed-logins.dql`](docs/queries/rum-failed-logins.dql) | Failed logins seen on the login page, with the user or device |
-| [`rum-history.dql`](docs/queries/rum-history.dql) | Places, providers and devices of each user in the 30 days before the window |
+| [`rum-history.dql`](docs/queries/rum-history.dql) | Places, providers and devices of each user before the window |
 | [`example-log-records.dql`](docs/queries/example-log-records.dql) | Example for the first log field |
 | [`example-log-location.dql`](docs/queries/example-log-location.dql) | Example for the second log field |
+
+## Polling and query consumption
+
+The app has no server part. Its queries run in the browser of the person who has it open, and nothing runs when nobody does. One load runs six RUM queries, plus two for each log source. Their cost depends on how much data they read, so check your own [rate card](https://docs.dynatrace.com/docs/license) for how your environment charges it.
+
+An admin tunes this under **Data setup**, **Polling**:
+
+| Setting | Default | Effect |
+|---|---|---|
+| Interval, minutes | 15 | Results are used again for this long. Opening the app again in the same tab, or going back to an earlier timeframe, runs no queries |
+| Refresh at every interval | Off | When on, the page updates itself at the interval. Only a visible tab does so, and only for a timeframe that ends now. Each open tab adds its own reads |
+| Days of history | 30 | How far back the app looks to tell what is new for a user. 0 turns that evidence off |
+| Read the history again after, hours | 6 | The history was about 90% of the data read for a 24-hour timeframe on the test environment, so it has its own, longer interval |
+
+**Refresh** always runs the queries, except the history while it is within its own interval. The card shows how much data the last load read, and an estimate for an eight-hour day.
+
+### Timeframe
+
+The selector goes from the last 30 minutes to the last 30 days, or any custom period. A shorter timeframe reads less, with one catch: **both places of a trip have to fall within it**. A login in one country eight hours ago and another now are missed with a two-hour timeframe. The app shows a note below 12 hours.
+
+A session that began before the timeframe still finds its user, because the user lookup starts six hours earlier.
 
 ## Detection
 
@@ -313,7 +334,7 @@ Evidence then adds or removes points, and the total is kept between 0 and 100:
 | Sensitive action afterwards | +5 | | |
 | Rooted device or automated browser | +5 | | |
 
-"New" means not seen in the earlier history of that user, or of that device if there is no user. With no history, the app claims nothing is new. It looks back 30 days in RUM and 14 days in logs. RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
+"New" means not seen in the earlier history of that user, or of that device if there is no user. With no history, the app claims nothing is new. It looks back 30 days in RUM and 14 days in logs, or less if an admin sets fewer days under [Polling](#polling-and-query-consumption). RUM data is kept for [35 days](https://docs.dynatrace.com/docs/manage/data-privacy-and-security/data-privacy/data-retention-periods) by default, which limits how far back the app can look.
 
 | Band | Critical | High | Medium | Low |
 |---|:-:|:-:|:-:|:-:|
@@ -374,7 +395,7 @@ Every widget that shows data has two tabs: **View**, and **DQL** with the query 
 
 ![The same widget on its View tab and its DQL tab](docs/images/dql.png)
 
-- The tab shows the exact query text, time window and time of the last run. The text can be copied or opened in Notebooks.
+- The tab shows the exact query text, time window, time of the last run and how much data it read. The text can be copied or opened in Notebooks.
 - A widget that uses RUM and logs shows one query per source, including the log queries an admin entered.
 - Scores are calculated in the app after the query. For those widgets, the tab also lists the steps that follow and links to Technical design, because the query alone would not reproduce the score.
 - In demo mode the tab shows the query that live mode would run, marked as not run.
@@ -401,7 +422,7 @@ flowchart TB
 | Globe | `three-globe`, bundled with land shapes | Strato's `MapView` is a flat map. Apps [cannot fetch from other domains](https://developer.dynatrace.com/develop/guides/security/configure-csp-rules/) in the browser, so no map tiles |
 | Globe fallback | A 2D canvas globe | For browsers without WebGL |
 | Detection | A pure TypeScript module | The same code serves live mode, demo mode and tests |
-| When it runs | When someone opens the app or refreshes | A scheduled run in an app function is planned. Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory |
+| When it runs | When someone opens the app or refreshes, or at an interval while it is open. See [Polling](#polling-and-query-consumption) | A scheduled run in an app function is planned. Functions [stop after 120 seconds](https://developer.dynatrace.com/develop/reference/javascript-runtime/) and have 256 MB of memory |
 | Storage | App state holds a hashed case ID and its verdict for 60 days | Raw data stays in Grail |
 
 > **Timing of RUM cases.** Dynatrace writes the session record only after a session has ended, which takes about 30 minutes without activity. The app therefore also reads the user ID from the events of open sessions. If an application's events do not carry it, for example because the ID is only added to the session, the case appears after the session has ended.
@@ -413,6 +434,7 @@ The app does not block logins. That remains the job of the identity provider.
 The app processes personal data: identities, IP addresses and locations. Agree the purpose, retention and access with your privacy team before a pilot, especially for the staff use cases.
 
 - **Identities are not stored in app state.** Every user of an app can read its state, so stored names would bypass Grail permissions. Only a hashed case ID and its verdict are kept.
+- **Recent results stay in the viewer's browser tab.** They name users, are kept apart per viewer, are used again only within the polling interval, and go away when the tab closes.
 - **Viewers without access to sensitive fields** get no user from Grail, so for them RUM sessions land in Unidentified. A warning in the app says so and names the missing permission.
 - **Logs are masked at ingest.** Drop passwords, tokens, full account numbers and unneeded payloads in OpenPipeline.
 - **Log queries are entered by admins only.** Grant `app-settings:objects:write` to admins only. The queries run with the viewer's permissions, so they cannot reveal logs that person could not read. Everyone who can open the app can read the query text.

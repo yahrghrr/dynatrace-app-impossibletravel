@@ -13,3 +13,10 @@ export const SOURCE_LABEL: Record<SourceKind, string> = {
   'rum-web': 'Web RUM', 'rum-mobile': 'Mobile RUM', 'log-login': 'Login log', 'log-transaction': 'Transaction log',
 };
 export const plural = (n: number, one: string, many = `${one}s`): string => `${whole(n)} ${n === 1 ? one : many}`;
+/** Binary units, as Dynatrace charges per GiB. */
+export const size = (bytes: number): string => {
+  const units = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const i = bytes < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log2(bytes) / 10));
+  const n = bytes / 1024 ** i;
+  return `${n.toFixed(i && n < 10 ? 1 : 0)} ${units[i]}`;
+};

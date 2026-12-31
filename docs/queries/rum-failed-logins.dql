@@ -7,11 +7,11 @@ fetch user.events
 | fields start_time, dt.rum.session.id, dt.rum.instance.id, frontend.name, browser.name,
     geo.city.name, geo.country.iso_code
 | lookup [
-    fetch user.sessions
+    fetch user.sessions, from: "<6 hours before the window>", to: "<end of the window>"
     | filter isNotNull(user.identifier)
     | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
     | append [
-        fetch user.events
+        fetch user.events, from: "<6 hours before the window>", to: "<end of the window>"
         | filter characteristics.has_user_identifier == true and isNotNull(user.identifier)
         | fields dt.rum.session.id, user.identifier, seen = start_time, open = 1
       ]

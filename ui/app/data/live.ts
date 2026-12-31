@@ -2,24 +2,25 @@ import { detect, scoreApplications } from '../model/detect';
 import type { PlaceIndex } from '../model/places';
 import type { AppCoverage, Settings, Sighting } from '../model/types';
 import { addLogCoverage, buildHistory, countUsersByIp, logRows, loginPages, rumCoverage, rumFailures, rumSightings, type Row } from './adapters';
+import { readCache, writeCache } from './cache';
 import { errorText, runDql, type QueryAnswer } from './grail';
-import { COVERAGE, PEOPLE, RUM_SIGHTINGS, logHistory, logSightings, LOGIN_PAGES, rumFailedLogins, rumHistory, type LogSource } from './queries';
+import { LOGIN_PAGES, PEOPLE, SESSION_HOURS, coverageQuery, logHistory, logSightings, rumFailedLogins, rumHistory, rumSightingsQuery, type LogSource } from './queries';
 import type { AppResult, PersonDot, QueryRun, SourceHealth } from './result';
 
-const HISTORY_DAYS = 30;
 const LOG_HISTORY_DAYS = 14;
 const DAY = 86_400_000;
 
 export interface Window { from: string; to: string }
 
-export async function loadLive(window: Window, sources: LogSource[], settings: Settings, places: PlaceIndex, signal: AbortSignal): Promise<AppResult> {
+/** `timeframe` names the choice behind the window, such as now()-2h, which stays the same while the window moves. */
+export async function loadLive(timeframe: string, window: Window, sources: LogSource[], settings: Settings, places: PlaceIndex, signal: AbortSignal): Promise<AppResult> {
   const runs: QueryRun[] = [];
-  const run = async (id: string, title: string, query: string, at: Window): Promise<QueryAnswer> => {
+  const run = async (id: string, title: string, query: string, at: Window, history?: boolean): Promise<QueryAnswer> => {
     const started = Date.now();
     const base = { id, title, query, from: at.from, to: at.to, ranAt: started };
     try {
       const answer = await runDql(query, { ...at, signal });
-      runs.push({ ...base, ms: Date.now() - started, rows: answer.rows.length, truncated: answer.truncated });
+      runs.push({ ...base, ms: Date.now() - started, rows: answer.rows.length, truncated: answer.truncated, bytes: answer.bytes, history });
       return answer;
     } catch (error) {
       if (signal.aborted) throw error;
@@ -29,22 +30,39 @@ export async function loadLive(window: Window, sources: LogSource[], settings: S
     }
   };
 
+  /** `text` builds the query for a window, so that a moving window does not make a new key. */
+  const runHistory = async (id: string, title: string, text: (at: Window) => string, at: Window): Promise<QueryAnswer> => {
+    if (settings.historyDays === 0) return { rows: [], truncated: false, notes: [] };
+    const slot = `history.${id}.${timeframe}`;
+    const key = `${settings.historyDays}\n${text({ from: '', to: '' })}`;
+    const kept = readCache<{ run: QueryRun; answer: QueryAnswer }>(slot, key, settings.historyHours * 3_600_000);
+    if (kept) {
+      runs.push(kept.value.run);
+      return kept.value.answer;
+    }
+    const answer = await run(id, title, text(at), at, true);
+    const done = runs.find((r) => r.id === id);
+    if (done && !done.error) writeCache(slot, key, { run: done, answer }, done.ranAt ?? undefined);
+    return answer;
+  };
+
   const start = Date.parse(window.from);
   const before = (days: number): Window => ({ from: new Date(start - days * DAY).toISOString(), to: window.from });
   const active = sources.filter((s) => s.enabled);
-  const past = before(HISTORY_DAYS);
+  const past = before(settings.historyDays);
+  const sessions: Window = { from: new Date(start - SESSION_HOURS * 3_600_000).toISOString(), to: window.to };
 
   const [rum, coverageRows, peopleRows, rumPast, failed, pageRows, ...logs] = await Promise.all([
-    run('rum-sightings', 'RUM sightings', RUM_SIGHTINGS, window),
-    run('coverage', 'Coverage', COVERAGE, window),
+    run('rum-sightings', 'RUM sightings', rumSightingsQuery(sessions), window),
+    run('coverage', 'Coverage', coverageQuery(sessions), window),
     run('people', 'Sessions per place', PEOPLE, window),
-    run('rum-history', 'RUM history', rumHistory(past.from, past.to), past),
-    run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(settings.loginPages), window),
+    runHistory('rum-history', 'RUM history', (at) => rumHistory(at.from, at.to), past),
+    run('rum-failed-logins', 'RUM failed logins', rumFailedLogins(settings.loginPages, sessions), window),
     run('login-pages', 'Login pages', LOGIN_PAGES, window),
     ...active.map(async (s) => {
       const [now, earlier] = await Promise.all([
         run(`log:${s.objectId}`, s.name, logSightings(s), window),
-        run(`log-history:${s.objectId}`, `${s.name}, history`, logHistory(s), before(LOG_HISTORY_DAYS)),
+        runHistory(`log-history:${s.objectId}`, `${s.name}, history`, () => logHistory(s), before(Math.min(LOG_HISTORY_DAYS, settings.historyDays))),
       ]);
       return { source: s, now, earlier };
     }),

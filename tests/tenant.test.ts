@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { addLogCoverage, buildHistory, logRows, loginPages, rumCoverage, rumFailures, rumSightings, type Row } from '../ui/app/data/adapters';
-import { COVERAGE, EXAMPLE_LOCATION, EXAMPLE_RECORDS, LOGIN_PAGES, PEOPLE, RUM_SIGHTINGS, logHistory, logSightings, rumFailedLogins, rumHistory } from '../ui/app/data/queries';
+import { EXAMPLE_LOCATION, EXAMPLE_RECORDS, LOGIN_PAGES, PEOPLE, coverageQuery, logHistory, logSightings, rumFailedLogins, rumHistory, rumSightingsQuery } from '../ui/app/data/queries';
 import { detect, failedLogins, scoreApplications } from '../ui/app/model/detect';
 import { PlaceIndex } from '../ui/app/model/places';
 import { DEFAULT_SETTINGS } from '../ui/app/model/scoring';
@@ -12,6 +12,7 @@ import { inline, testLogins, testRum } from './fixtures';
 const url = process.env.DT_APP_ENVIRONMENT_URL?.replace(/\/$/, '');
 const token = process.env.DT_APP_PLATFORM_TOKEN;
 const now = Date.now();
+const sessions = { from: new Date(now - 30 * 3_600_000).toISOString(), to: new Date(now).toISOString() };
 
 async function dql(query: string): Promise<Row[]> {
   const res = await fetch(`${url}/platform/storage/query/v1/query:execute`, {
@@ -54,7 +55,7 @@ describe.skipIf(!url || !token)('on a real environment', { timeout: 60_000 }, ()
     const swap = (q: string) => q
       .replace(/fetch user\.events(, from: "[^"]*", to: "[^"]*")?/g, () => inline(rum.events, 'start_time', 'end_time'))
       .replace(/fetch user\.sessions(, from: "[^"]*", to: "[^"]*")?/g, () => inline(rum.sessions, 'start_time'));
-    const [rows, coverage, people, history, failed, pages, automatic] = await Promise.all([RUM_SIGHTINGS, COVERAGE, PEOPLE, rumHistory('a', 'b'), rumFailedLogins([{ application: 'Test Portal', address: '/app/entrance' }]), LOGIN_PAGES, rumFailedLogins([])].map((q) => dql(swap(q))));
+    const [rows, coverage, people, history, failed, pages, automatic] = await Promise.all([rumSightingsQuery(sessions), coverageQuery(sessions), PEOPLE, rumHistory('a', 'b'), rumFailedLogins([{ application: 'Test Portal', address: '/app/entrance' }], sessions), LOGIN_PAGES, rumFailedLogins([], sessions)].map((q) => dql(swap(q))));
     const sightings = rumSightings(rows, places);
     const activity = rumFailures(failed);
     expect(failedLogins(activity, 5).map((f) => [f.kind, f.subject, f.count])).toEqual([['user', 'rum.four', 6], ['device', 'Chrome in Madrid', 5], ['device', 'Chrome in Madrid', 5]]);
@@ -71,6 +72,6 @@ describe.skipIf(!url || !token)('on a real environment', { timeout: 60_000 }, ()
   });
 
   it('runs the live queries unchanged', async () => {
-    await Promise.all([RUM_SIGHTINGS, COVERAGE, PEOPLE, rumFailedLogins([]), rumFailedLogins([{ application: 'a"b\\c', address: 'x"y' }]), LOGIN_PAGES, rumHistory(new Date(now - 48 * 3_600_000).toISOString(), new Date(now).toISOString()), logSightings({ recordsQuery: EXAMPLE_RECORDS, locationQuery: EXAMPLE_LOCATION }, 10)].map(dql));
+    await Promise.all([rumSightingsQuery(sessions), coverageQuery(sessions), PEOPLE, rumFailedLogins([], sessions), rumFailedLogins([{ application: 'a"b\\c', address: 'x"y' }], sessions), LOGIN_PAGES, rumHistory(new Date(now - 48 * 3_600_000).toISOString(), new Date(now).toISOString()), logSightings({ recordsQuery: EXAMPLE_RECORDS, locationQuery: EXAMPLE_LOCATION }, 10)].map(dql));
   });
 });

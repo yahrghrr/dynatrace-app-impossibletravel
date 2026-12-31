@@ -13,6 +13,8 @@ export interface QueryAnswer {
   /** True when the result limit was reached, so rows are missing */
   truncated: boolean;
   notes: string[];
+  /** Data that Grail read, which is what a query is charged for */
+  bytes?: number;
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,5 +48,5 @@ export async function runDql(query: string, { from, to, maxRecords = 50_000, sig
   if (!result) throw new Error(`The query ended without a result (${state}).`);
   const rows = (result.records ?? []).filter((r): r is NonNullable<typeof r> => r !== null) as Row[];
   const notes = (result.metadata?.grail?.notifications ?? []).map((n) => n.message ?? '').filter(Boolean);
-  return { rows, truncated: rows.length >= maxRecords, notes };
+  return { rows, truncated: rows.length >= maxRecords, notes, bytes: result.metadata?.grail?.scannedBytes };
 }

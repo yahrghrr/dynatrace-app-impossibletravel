@@ -23,11 +23,17 @@ export interface QueryText {
 
 export const RECORD_LIMIT = 50_000;
 
+export interface Period { from: string; to: string }
+export const SESSION_HOURS = 6;
+
 /**
  * The user of each session. The session record is written only after the session has ended, so an
- * open session takes the last user ID that its events carry.
+ * open session takes the last user ID that its events carry. A session is found by its start, so the
+ * lookup has to begin before the time window: a web session can last six hours.
  */
-const users = (at = ''): string => `| lookup [
+const users = ({ from, to }: Period): string => {
+  const at = `, from: "${from}", to: "${to}"`;
+  return `| lookup [
     fetch user.sessions${at}
     | filter isNotNull(user.identifier)
     | fields dt.rum.session.id, user.identifier, seen = start_time, open = 0
@@ -40,8 +46,9 @@ const users = (at = ''): string => `| lookup [
     | dedup dt.rum.session.id
     | fields dt.rum.session.id, user.identifier
   ], sourceField: dt.rum.session.id, lookupField: dt.rum.session.id, prefix: "session."`;
+};
 
-export const RUM_SIGHTINGS = `// One row per session, client and place. Rows without a user ID go to the Unidentified section
+export const rumSightingsQuery = (sessions: Period): string => `// One row per session, client and place. Rows without a user ID go to the Unidentified section
 fetch user.events
 | filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
 | summarize {
@@ -56,19 +63,19 @@ fetch user.events
   by: { dt.rum.session.id, dt.rum.instance.id, frontend.name,
         browser.name, os.name, client.isp,
         geo.city.name, geo.region.name, geo.country.iso_code }
-${users()}
+${users(sessions)}
 | fieldsAdd user.identifier = session.user.identifier
 | fieldsRemove session.user.identifier, session.dt.rum.session.id
 | sort first_seen desc
 | limit ${RECORD_LIMIT}`;
 
-export const COVERAGE = `// Identified users per application, and the share of sessions that can be assessed
+export const coverageQuery = (sessions: Period): string => `// Identified users per application, and the share of sessions that can be assessed
 fetch user.events
 | filter dt.rum.user_type == "real_user"
 | summarize located = countIf(isNotNull(geo.city.name) or isNotNull(geo.location.latitude)),
     flagged = countIf(characteristics.has_user_identifier == true),
     by: { frontend.name, dt.rum.session.id }
-${users()}
+${users(sessions)}
 | summarize {
     sessions = count(),
     usable = countIf(located > 0 and isNotNull(session.user.identifier)),
@@ -92,7 +99,7 @@ fetch user.events
 | limit 500`;
 
 /** An address that an admin entered for an application replaces the automatic choice for it. */
-export const rumFailedLogins = (pages: LoginPage[]): string => {
+export const rumFailedLogins = (pages: LoginPage[], sessions: Period): string => {
   const entered = pages.map((p) => `(frontend.name == ${quote(p.application)} and contains(page.url.full, ${quote(p.address)}, caseSensitive: false))`);
   const others = pages.length ? `(not in(frontend.name, { ${pages.map((p) => quote(p.application)).join(', ')} }) and (${LOOKS_LIKE_LOGIN}))` : LOOKS_LIKE_LOGIN;
   return `// Failed logins: the login page opened with an error in its address, or came back after itself
@@ -103,7 +110,7 @@ fetch user.events
     or (page.source.url.path == page.url.path and performance.type == "navigate")
 | fields start_time, dt.rum.session.id, dt.rum.instance.id, frontend.name, browser.name,
     geo.city.name, geo.country.iso_code
-${users()}
+${users(sessions)}
 | fieldsAdd user.identifier = session.user.identifier
 | fieldsRemove session.user.identifier, session.dt.rum.session.id
 | sort start_time desc
@@ -122,7 +129,7 @@ fetch user.events
 export const rumHistory = (from: string, to: string): string => `// Places, providers and devices each user had before the time window
 fetch user.events, from: "${from}", to: "${to}"
 | filter dt.rum.user_type == "real_user" and isNotNull(geo.country.iso_code)
-${users(`, from: "${from}", to: "${to}"`)}
+${users({ from, to })}
 | summarize days = countDistinct(bin(start_time, 24h)),
     by: { user = session.user.identifier, instance = dt.rum.instance.id, isp = client.isp,
           country = geo.country.iso_code, region = geo.region.name, city = geo.city.name }
@@ -183,13 +190,14 @@ fetch logs
     latitude = event[geo][lat],
     longitude = event[geo][lon]`;
 
+const DOC_PERIOD: Period = { from: '<6 hours before the window>', to: '<end of the window>' };
 /** Written to docs/queries by `npm run docs:queries`. */
 export const DOC_QUERIES: Record<string, string> = {
-  'rum-sightings': RUM_SIGHTINGS,
-  coverage: COVERAGE,
+  'rum-sightings': rumSightingsQuery(DOC_PERIOD),
+  coverage: coverageQuery(DOC_PERIOD),
   'people-by-place': PEOPLE,
   'login-pages': LOGIN_PAGES,
-  'rum-failed-logins': rumFailedLogins([]),
+  'rum-failed-logins': rumFailedLogins([], DOC_PERIOD),
   'rum-history': rumHistory('<30 days before the window>', '<start of the window>'),
   'example-log-records': EXAMPLE_RECORDS,
   'example-log-location': EXAMPLE_LOCATION,
